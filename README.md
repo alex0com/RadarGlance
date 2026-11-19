@@ -54,9 +54,10 @@ open Settings, refresh the radar, and recenter on you. Tapping the widget opens 
 |---|---|---|
 | <img src="docs/screenshots/watch-orlando.png" width="208" alt="Watch app: heavy rain over Orlando with interstate and freeway lines"> | <img src="docs/screenshots/watch-california.png" width="208" alt="Watch app: rain over California's Central Valley with interstates"> | <img src="docs/screenshots/watch-conus.png" width="208" alt="Watch app zoomed out to the continental US, interstates as thin lines"> |
 
-The Digital Crown zooms and dragging pans. The button at the top left recenters on you; the bottom
-bar plays and pauses the loop and shows the frame's time. Highway lines are always drawn, thinning
-as the map zooms out like on the phone.
+The Digital Crown zooms and dragging pans; touching and holding the map refreshes the radar. The
+button at the top left recenters on you, and the gear under the clock opens Settings (radar
+opacity, and whether holding refreshes). The same settings are in the iPhone's Watch app (My Watch
+→ QuickRadarGlance). The bottom bar plays and pauses the loop and shows the frame's time. Highway lines are always drawn, thinning as the map zooms out like on the phone.
 
 Taken in the watch Simulator (see [Run the watch app](#run-the-watch-app) below) with the
 location set by `xcrun simctl location` and the launch argument `-mapWidthMiles 90`, `450`, or
@@ -123,7 +124,7 @@ Launch arguments (Debug builds):
 |---|---|
 | `-testLocation 35.47,-97.52` | Use this position instead of GPS (app only). |
 | `-mapWidthMiles 2600` | Start the map this wide (the zoom settings stop at 160 mi). Also works for the watch app. |
-| `-showSettings YES` | Open Settings on launch. |
+| `-showSettings YES` | Open Settings on launch. Also works for the watch app. |
 
 The README screenshots were taken this way, with
 `xcrun simctl status_bar <sim> override --time 9:41 --batteryState charged --batteryLevel 100`
@@ -146,8 +147,12 @@ xcrun simctl launch "Apple Watch Series 11 (46mm)" com.example.quickradarglance.
 
 watchOS maps can't draw overlays, so the radar frame is an image laid over the map and moved with
 it on every camera change. Highway lines are drawn the same way, always on, so the radar keeps its
-landmarks even when the watch can't load map tiles. The watch uses the default map settings and
-keeps its own loop length.
+landmarks even when the watch can't load map tiles. The watch uses the default map settings
+apart from radar opacity, which it sets in its own Settings, and keeps its own loop length.
+The iPhone app's `Settings-Watch.bundle` puts those settings in the Watch app on the iPhone too;
+the Watch app writes them to the App Group on the watch (not shared with the phone's), so the watch
+app has the App Group entitlement. A build phase fills in the bundle's App Group, since settings
+bundles aren't preprocessed. Changes made on the watch don't show up in the Watch app.
 
 Settings → Debug shows the BBOX, WMS URL, HTTP status, radar source, radar/fetch times, base map
 reuse, alignment error, the animation's frames, the widget's last weather reading, and widget

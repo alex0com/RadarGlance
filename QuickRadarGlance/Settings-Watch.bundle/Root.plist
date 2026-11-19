@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The watch app's settings in the iPhone's Watch app (My Watch → QuickRadarGlance). Keys
+	     match WatchSettings in the watch app. The build adds ApplicationGroupContainerIdentifier
+	     (group.<prefix>.quickradarglance), where the Watch app writes them on the watch. -->
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>Title</key>
+			<string>Radar opacity</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSSliderSpecifier</string>
+			<key>Key</key>
+			<string>watchRadarOpacity</string>
+			<key>DefaultValue</key>
+			<real>0.75</real>
+			<key>MinimumValue</key>
+			<real>0.3</real>
+			<key>MaximumValue</key>
+			<real>1.0</real>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+			<key>FooterText</key>
+			<string>Touch and hold the map to load the newest radar.</string>
+		</dict>
+		<dict>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+			<key>Title</key>
+			<string>Hold to refresh</string>
+			<key>Key</key>
+			<string>watchHoldToRefresh</string>
+			<key>DefaultValue</key>
+			<true/>
+		</dict>
+	</array>
+</dict>
+</plist>

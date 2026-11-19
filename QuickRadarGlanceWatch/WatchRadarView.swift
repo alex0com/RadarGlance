@@ -2,10 +2,12 @@ import MapKit
 import Shared
 import SwiftUI
 
-/// The radar loop over a map. The Digital Crown zooms and dragging pans (the Map handles both).
+/// The radar loop over a map. The Digital Crown zooms and dragging pans (the Map handles both);
+/// touching and holding refreshes, unless turned off in Settings.
 /// watchOS maps can't draw overlays, so the radar and highways are layers over the map, moved with it.
 struct WatchRadarView: View {
     static let settleDelay: Duration = .milliseconds(400)
+    static let minimumRefreshSpinner: Duration = .seconds(1)
 
     @Environment(RadarLoopModel.self) private var loop
     @Environment(\.scenePhase) private var scenePhase
@@ -18,6 +20,15 @@ struct WatchRadarView: View {
     @State private var mapSize: CGSize = .zero
     @State private var visible: MKMapRect?
     @State private var settleTask: Task<Void, Never>?
+    @State private var showsSettings = false
+    /// Bumped by each hold-to-refresh, for its haptic and spinner.
+    @State private var refreshCount = 0
+    /// A hold-to-refresh is loading; the status shows a spinner.
+    @State private var isRefreshing = false
+    @AppStorage(WatchSettings.radarOpacityKey, store: WatchSettings.defaults)
+    private var radarOpacity = WatchSettings.defaultRadarOpacity
+    @AppStorage(WatchSettings.holdToRefreshKey, store: WatchSettings.defaults)
+    private var holdToRefresh = true
 
     var body: some View {
         NavigationStack {
@@ -52,6 +63,10 @@ struct WatchRadarView: View {
                         Task { await centerOnUser(force: true) }
                     }
                 }
+                // Below the clock.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape.fill") { showsSettings = true }
+                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button(loop.isPlaying ? "Pause" : "Play",
                            systemImage: loop.isPlaying ? "pause.fill" : "play.fill") {
@@ -66,8 +81,21 @@ struct WatchRadarView: View {
                         .background(.black.opacity(0.55), in: .capsule)
                 }
             }
+            .sheet(isPresented: $showsSettings) { WatchSettingsView() }
         }
+        // On the whole screen: the Map swallows gestures attached to it. Simultaneous, so the Map
+        // still pans; moving the finger cancels the hold.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
+            guard holdToRefresh else { return }
+            refreshCount += 1
+            loop.refresh(force: true)
+        })
+        .sensoryFeedback(.start, trigger: refreshCount)
         .task {
+            #if DEBUG
+            // `-showSettings YES` opens Settings on launch.
+            showsSettings = UserDefaults.standard.bool(forKey: "showSettings")
+            #endif
             location.onAuthorizationChange = { _ in Task { await centerOnUser(force: false) } }
             if location.authorizationStatus == .notDetermined {
                 location.requestWhenInUseAuthorization()
@@ -76,6 +104,16 @@ struct WatchRadarView: View {
         }
         .task {
             highways = await Task.detached(priority: .userInitiated) { HighwayGeometry.loadBundled() }.value
+        }
+        .task(id: refreshCount) {
+            // Shown at least briefly, so a refresh that finds nothing new still registers.
+            guard refreshCount > 0 else { return }
+            isRefreshing = true
+            try? await Task.sleep(for: Self.minimumRefreshSpinner)
+            while loop.isLoading, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            isRefreshing = false
         }
         .task(id: scenePhase) {
             // While the app is open, pick up each new NOAA frame.
@@ -97,7 +135,7 @@ struct WatchRadarView: View {
                 .interpolation(.none)
                 .frame(width: radarFrame.width, height: radarFrame.height)
                 .offset(x: radarFrame.minX, y: radarFrame.minY)
-                .opacity(MapSettings().radarOpacity)
+                .opacity(radarOpacity)
                 .allowsHitTesting(false)
         }
     }
@@ -106,6 +144,8 @@ struct WatchRadarView: View {
     private var status: some View {
         if let visible, RadarLoop.coveredRect(visible: visible, region: .conus) == nil {
             Text(RadarFailure.noCoverage.message).font(.footnote).foregroundStyle(.secondary)
+        } else if isRefreshing {
+            ProgressView()
         } else if let failure = loop.failure {
             Text(failure.message).font(.footnote).foregroundStyle(.orange)
         } else if let frames = loop.frameSet?.frames, let frame = loop.currentFrame {

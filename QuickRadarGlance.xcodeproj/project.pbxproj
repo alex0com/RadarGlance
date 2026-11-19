@@ -14,6 +14,7 @@
 		089F47D900DAFEFF2FB3CA97 /* service-exception.xml in Resources */ = {isa = PBXBuildFile; fileRef = 1DE7DBE88100F98AF571CE7D /* service-exception.xml */; };
 		13650B76E06C96AD0CB2515E /* RadarPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E240EAA7B24EE98BDB549E0 /* RadarPipeline.swift */; };
 		150FD6B42EE74F237C9712EA /* HighwayData.swift in Sources */ = {isa = PBXBuildFile; fileRef = D508D30C161452DD72A964B2 /* HighwayData.swift */; };
+		2268ECF3E89E5830A19C393A /* WatchSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E422BCE5584BDB40B7B409D8 /* WatchSettingsView.swift */; };
 		2558EE44D72DA71AA4C32EF9 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D3157524C730DBF2D0C4CB36 /* PrivacyInfo.xcprivacy */; };
 		2CA94F7C4F264FAE0A39AF75 /* RadarLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03AE94B7A0860D918A5E5476 /* RadarLoop.swift */; };
 		329A442408B4BF210479DC4D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 392C46B7F8A2B28EDA1A9033 /* Assets.xcassets */; };
@@ -207,6 +208,7 @@
 
 /* Begin PBXFileReference section */
 		008B16683A76B2CB6EBC43DE /* SharedWatch.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = SharedWatch.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		011829514A0CCB71C2F24D78 /* QuickRadarGlanceWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuickRadarGlanceWatch.entitlements; sourceTree = "<group>"; };
 		03AE94B7A0860D918A5E5476 /* RadarLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadarLoop.swift; sourceTree = "<group>"; };
 		050264FFDA169604ED0326D9 /* MapSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSettingsModel.swift; sourceTree = "<group>"; };
 		06020DF98FFEB15B94697239 /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestSupport.swift; sourceTree = "<group>"; };
@@ -275,6 +277,7 @@
 		DB00817FACE40A545D4779CC /* nowcoast-capabilities.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "nowcoast-capabilities.xml"; sourceTree = "<group>"; };
 		DED4003923A7D9E0BACA1681 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		E1A51C38D6FEB31481E39785 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E422BCE5584BDB40B7B409D8 /* WatchSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSettingsView.swift; sourceTree = "<group>"; };
 		E9E81AD946141E5930BAE64F /* BaseMapRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BaseMapRenderer.swift; sourceTree = "<group>"; };
 		ED41F7E0B5DB5A8CE203185B /* QuickRadarGlanceWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickRadarGlanceWidget.swift; sourceTree = "<group>"; };
 		F168A7E692E1B2FDA755DADD /* QuickRadarGlance.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuickRadarGlance.entitlements; sourceTree = "<group>"; };
@@ -468,8 +471,10 @@
 				B7CA2AC0C01BAB98C0EEFAA5 /* HighwayLayer.swift */,
 				5FA43BD7666641099E535666 /* Info.plist */,
 				CA347D5498180AC1EF78B5A4 /* PrivacyInfo.xcprivacy */,
+				011829514A0CCB71C2F24D78 /* QuickRadarGlanceWatch.entitlements */,
 				92B4AE42112045B95131FCEB /* QuickRadarGlanceWatchApp.swift */,
 				8E06606FAA013A568D4555C2 /* WatchRadarView.swift */,
+				E422BCE5584BDB40B7B409D8 /* WatchSettingsView.swift */,
 			);
 			path = QuickRadarGlanceWatch;
 			sourceTree = "<group>";
@@ -502,6 +507,7 @@
 			buildConfigurationList = 686B30D7D3932AC3767BC18C /* Build configuration list for PBXNativeTarget "QuickRadarGlance" */;
 			buildPhases = (
 				56E1B5D71228BEC3E913DF85 /* Sources */,
+				4FB2114DAAB64DB8EF8EAEB7 /* Watch Settings Bundle */,
 				09EAC3929AD6C13FC052821A /* Resources */,
 				A08388B05105A57DA68F0F01 /* Frameworks */,
 				DFF0A773020DE948F47F1C4E /* Embed Foundation Extensions */,
@@ -721,6 +727,29 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		4FB2114DAAB64DB8EF8EAEB7 /* Watch Settings Bundle */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/QuickRadarGlance/Settings-Watch.bundle/Root.plist",
+			);
+			name = "Watch Settings Bundle";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Settings-Watch.bundle/Root.plist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nout=\"${SCRIPT_OUTPUT_FILE_0}\"\nmkdir -p \"$(dirname \"$out\")\"\ncp \"${SCRIPT_INPUT_FILE_0}\" \"$out\"\n/usr/libexec/PlistBuddy -c \"Add :ApplicationGroupContainerIdentifier string group.${BUNDLE_ID_PREFIX}.quickradarglance\" \"$out\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		56E1B5D71228BEC3E913DF85 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -798,6 +827,7 @@
 				689B8991A4BC907F617FD496 /* QuickRadarGlanceWatchApp.swift in Sources */,
 				4668DF4EF0E55ECBD065B533 /* RadarLoopModel.swift in Sources */,
 				A81F9A8510D532428D6E3566 /* WatchRadarView.swift in Sources */,
+				2268ECF3E89E5830A19C393A /* WatchSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -956,6 +986,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = QuickRadarGlanceWatch/QuickRadarGlanceWatch.entitlements;
 				INFOPLIST_FILE = QuickRadarGlanceWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1098,6 +1129,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = QuickRadarGlanceWatch/QuickRadarGlanceWatch.entitlements;
 				INFOPLIST_FILE = QuickRadarGlanceWatch/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
