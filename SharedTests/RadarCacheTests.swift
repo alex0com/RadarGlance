@@ -117,6 +117,49 @@ struct SharedStoreTests {
         #expect(store.carZoom == .miles160)
     }
 
+    @Test func zoomSettingsKeepPinnedView() {
+        let store = SharedStore(defaults: temporaryDefaults())
+        store.phoneZoom = .pinned
+        store.carZoom = .miles80
+        #expect(store.phoneZoom == .pinned)
+        #expect(store.carZoom == .miles80)
+        #expect(store.pinnedViewport == nil)
+        let viewport = MapViewport(latitude: 40.71, longitude: -74.0, widthMiles: 123.4)
+        store.pinnedViewport = viewport
+        #expect(store.pinnedViewport == viewport)
+        // Where the map was left is separate: moving the map doesn't move the pin.
+        store.mapViewport = MapViewport(latitude: 30, longitude: -90, widthMiles: 50)
+        #expect(store.pinnedViewport == viewport)
+    }
+
+    /// Metadata cached by the previous version stored the zoom's miles and no width.
+    @Test func metadataFromBeforeMapViewStillReads() throws {
+        let json = """
+            {"fetchTime":"2026-11-15T01:30:00Z","latitude":35.47,"longitude":-97.52,
+             "locationStale":false,"resolution":512,"zoom":80}
+            """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let metadata = try decoder.decode(RadarMetadata.self, from: Data(json.utf8))
+        #expect(metadata.zoom == .miles80)
+        #expect(metadata.widthMiles == 80)
+    }
+
+    @Test func pinnedRadarIsKeptApart() throws {
+        let cache = RadarCache(directory: temporaryDirectory())
+        let png = try Fixture.data("radar-sample.png")
+        let frame = RadarFrame(box: MercatorBox(minX: 1, minY: 2, width: 3), radarTime: nil,
+                               fetchTime: Date(timeIntervalSince1970: 1_800_000_000))
+        try cache.writeRadar(png, frame: frame, for: .pinned)
+        #expect(cache.readRadar(for: .pinned)?.frame == frame)
+        #expect(cache.readRadar(for: .miles40) == nil)
+    }
+
+    @Test(arguments: [(40.0, 10.0), (80, 20), (160, 40), (600, 100), (347, 50), (1_900, 400), (3, 0.5)])
+    func scaleBarRoundsToNiceLength(width: Double, bar: Double) {
+        #expect(abs(ScaleBar.barMiles(forWidth: width) - bar) < 1e-9)
+    }
+
     @Test func radarFrameRoundTrip() throws {
         let cache = RadarCache(directory: temporaryDirectory())
         let png = try Fixture.data("radar-sample.png")

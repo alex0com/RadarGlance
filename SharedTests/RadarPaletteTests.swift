@@ -57,6 +57,17 @@ struct RadarPaletteTests {
         #expect(RadarPalette.color(forDBZ: -40, scheme: .colorBlind) == RadarPalette.color(forDBZ: 0, scheme: .colorBlind))
     }
 
+    @Test func weatherRampFollowsLegend() {
+        #expect(RadarPalette.color(forDBZ: 25, scheme: .weather) == RadarColor(62, 116, 209))
+        #expect(RadarPalette.color(forDBZ: 50, scheme: .weather) == RadarColor(255, 254, 76))
+        #expect(RadarPalette.color(forDBZ: 80, scheme: .weather) == RadarColor(255, 255, 215))
+        // Between stops: halfway from indigo to purple.
+        #expect(RadarPalette.color(forDBZ: 36, scheme: .weather) == RadarColor(123, 87, 192))
+        // Faint echoes fade out.
+        #expect(RadarPalette.color(forDBZ: 0, scheme: .weather).a == 50)
+        #expect(RadarPalette.color(forDBZ: 10, scheme: .weather).a == 100)
+    }
+
     @Test func swatchesHaveThirteenSteps() {
         for scheme in RadarColorScheme.allCases {
             #expect(RadarPalette.swatch(for: scheme).count == 13)

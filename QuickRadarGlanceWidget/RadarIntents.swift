@@ -7,6 +7,8 @@ enum ZoomOption: String, AppEnum {
     case miles40
     case miles80
     case miles160
+    /// Stored as "mapView" by the first version of this option.
+    case pinned = "mapView"
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Zoom"
     static let caseDisplayRepresentations: [ZoomOption: DisplayRepresentation] = [
@@ -15,16 +17,18 @@ enum ZoomOption: String, AppEnum {
         .miles40: "40 miles",
         .miles80: "80 miles",
         .miles160: "160 miles",
+        .pinned: DisplayRepresentation(title: "Pinned view", subtitle: "The area pinned in the app's Settings."),
     ]
 
     /// Automatic uses the app's CarPlay zoom for small widgets (the only size CarPlay shows;
     /// WidgetKit doesn't say whether a widget is in CarPlay) and the iPhone zoom otherwise.
-    func resolved(store: SharedStore, family: WidgetFamily) -> ZoomLevel {
+    func resolved(store: SharedStore, family: WidgetFamily) -> WidgetArea {
         switch self {
         case .automatic: family == .systemSmall ? store.carZoom : store.phoneZoom
         case .miles40: .miles40
         case .miles80: .miles80
         case .miles160: .miles160
+        case .pinned: .pinned
         }
     }
 }

@@ -93,6 +93,21 @@ struct MercatorBoxTests {
         #expect(abs(rect.minY - -1024) < 1e-6)
     }
 
+    /// Only the radar under the 40 mi tile is recolored: a fifth of the 1280 px download across.
+    @Test func visibleRadarPartForCenteredTile() throws {
+        let context = try #require(CGContext(data: nil, width: 1280, height: 1280, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(context.makeImage())
+        let full = CGRect(x: -1024, y: -1024, width: 2560, height: 2560)
+        let (part, target) = try #require(RadarCompositor.visiblePart(of: image, at: full,
+                                                                      in: CGRect(x: 0, y: 0, width: 512, height: 512)))
+        #expect(part.width == 256 && part.height == 256)
+        #expect(target == CGRect(x: 0, y: 0, width: 512, height: 512))
+        #expect(RadarCompositor.visiblePart(of: image, at: full.offsetBy(dx: 5000, dy: 0),
+                                            in: CGRect(x: 0, y: 0, width: 512, height: 512)) == nil)
+    }
+
     @Test func nearCenter() {
         let box = MercatorBox(minX: 0, minY: 0, width: 1000)
         #expect(box.isNearCenter(MKMapPoint(x: 550, y: 450), fraction: 0.1))

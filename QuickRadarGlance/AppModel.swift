@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import Observation
 import Shared
 import UIKit
@@ -15,9 +16,9 @@ final class AppModel {
     var onboardingDone: Bool {
         didSet { store.onboardingDone = onboardingDone }
     }
-    /// The widget preview in Settings, the map's starting width, and medium/large widgets
-    /// set to Automatic. Changing it cuts the new zoom from the last radar download; no NOAA request.
-    var phoneZoom: ZoomLevel {
+    /// The widget preview in Settings, where the map opens, and medium/large widgets set to
+    /// Automatic. Changing a zoom cuts it from the last radar download; no NOAA request.
+    var phoneZoom: WidgetArea {
         didSet {
             guard phoneZoom != oldValue else { return }
             store.phoneZoom = phoneZoom
@@ -39,7 +40,7 @@ final class AppModel {
     var widgetWeather: WeatherConditions? { store.weatherConditions }
 
     /// Small widgets set to Automatic (CarPlay shows only the small size).
-    var carZoom: ZoomLevel {
+    var carZoom: WidgetArea {
         didSet {
             guard carZoom != oldValue else { return }
             store.carZoom = carZoom
@@ -66,6 +67,7 @@ final class AppModel {
         carZoom = store.carZoom
         showsWidgetWeather = store.showsWidgetWeather
         onboardingDone = store.onboardingDone
+        pinnedViewport = store.pinnedViewport
         pipeline = RadarPipeline.live(location: testLocation ?? locationService, processName: "app")
         locationService.onAuthorizationChange = { [weak self] status in
             guard let self else { return }
@@ -124,6 +126,47 @@ final class AppModel {
         }
         guard let metadata = snapshot?.metadata else { return nil }
         return CLLocationCoordinate2D(latitude: metadata.latitude, longitude: metadata.longitude)
+    }
+
+    // MARK: Widget style
+
+    /// The widgets' look last drawn; they follow the map's settings.
+    private var widgetStyle = SharedStore().mapSettings.widgetStyle
+
+    /// The map's look changed: redraws the Settings preview and the widgets from the last
+    /// download (no NOAA request).
+    func widgetStyleChanged(_ style: WidgetStyle) async {
+        guard style != widgetStyle else { return }
+        widgetStyle = style
+        await recompose()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // MARK: Map position and pin
+
+    /// Where the map was left; it reopens there when the iPhone zoom is Pinned view.
+    var mapViewport: MapViewport? { store.mapViewport }
+    /// The area shown by widgets set to Pinned view.
+    private(set) var pinnedViewport: MapViewport?
+
+    /// The map stopped moving: remembers where it is. Widgets don't follow it.
+    func mapSettled(visible: MKMapRect) {
+        let center = MKMapPoint(x: visible.midX, y: visible.midY).coordinate
+        let miles = visible.width / MKMapPointsPerMeterAtLatitude(center.latitude) / MercatorBox.metersPerMile
+        store.mapViewport = MapViewport(latitude: center.latitude, longitude: center.longitude, widthMiles: miles)
+    }
+
+    /// Pins the map's current area for widgets set to Pinned view, until it's pinned again.
+    func pinCurrentView() async {
+        guard let viewport = store.mapViewport else { return }
+        store.pinnedViewport = viewport
+        pinnedViewport = viewport
+        if phoneZoom == .pinned {
+            // Redraws the preview, then reloads the widgets.
+            await refresh(force: false)
+        } else {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     var lastNetworkAttempt: Date? { store.lastNetworkAttempt }

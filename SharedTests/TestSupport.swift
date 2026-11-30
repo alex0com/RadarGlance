@@ -89,8 +89,15 @@ final class MockRenderer: BaseMapRendering, @unchecked Sendable {
     private var _calls = 0
     var calls: Int { lock.withLock { _calls } }
 
-    func render(box: MercatorBox, size: Int) async throws -> BaseMap {
-        lock.withLock { _calls += 1 }
+    private var _styles: [String] = []
+    /// `WidgetStyle.baseMapKey` of each render.
+    var styles: [String] { lock.withLock { _styles } }
+
+    func render(box: MercatorBox, size: Int, style: WidgetStyle) async throws -> BaseMap {
+        lock.withLock {
+            _calls += 1
+            _styles.append(style.baseMapKey)
+        }
         return BaseMap(png: try Fixture.data("radar-sample.png"), alignmentErrorPixels: 0)
     }
 }

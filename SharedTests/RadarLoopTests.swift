@@ -44,12 +44,35 @@ struct RadarLoopTests {
         #expect(frames.last == fixtureTimes.last)
         // Every frame is a listed time; a made-up TIME would return a blank PNG.
         #expect(frames.allSatisfy { fixtureTimes.contains($0) })
-        for (older, newer) in zip(frames, frames.dropFirst()) {
+        let older = frames.dropLast()
+        for (older, newer) in zip(older, older.dropFirst()) {
             let gap = newer.date.timeIntervalSince(older.date)
             #expect(abs(gap - length.step) <= 150, "gap \(gap) s")
         }
+        // Up to the newest frame from the last clock step at least half a step before it.
+        let lastGap = try #require(frames.last).date.timeIntervalSince(try #require(older.last).date)
+        #expect(lastGap >= length.step / 2 - 150 && lastGap <= length.step * 1.5 + 150, "last gap \(lastGap) s")
         let span = try #require(frames.last).date.timeIntervalSince(try #require(frames.first).date)
         #expect(span <= length.duration + 60)
+    }
+
+    @Test(arguments: LoopLength.allCases)
+    func newFrameKeepsOlderFrames(length: LoopLength) {
+        // A frame published since: at most the newest and one more clock step are new, so a
+        // refresh downloads one or two frames instead of the whole loop.
+        let before = RadarLoop.selectFrames(from: Array(fixtureTimes.dropLast()), length: length)
+        let after = RadarLoop.selectFrames(from: fixtureTimes, length: length)
+        #expect(Set(after.map(\.date)).subtracting(before.map(\.date)).count <= 2)
+    }
+
+    @Test func framesLineUpOnTheClock() throws {
+        let frames = RadarLoop.selectFrames(from: fixtureTimes, length: .hour1)
+        // Listed times run a few seconds past each even minute; all but the newest are within
+        // a minute of a 6-minute mark.
+        for frame in frames.dropLast() {
+            let offset = frame.date.timeIntervalSince1970.truncatingRemainder(dividingBy: LoopLength.hour1.step)
+            #expect(min(offset, LoopLength.hour1.step - offset) <= 60, "\(frame.raw)")
+        }
     }
 
     @Test func skipsGapsInsteadOfInventingTimes() throws {
@@ -119,6 +142,27 @@ struct RadarLoopTests {
         #expect(!needsReload(visible.offsetBy(dx: 20_000, dy: 0)))
         #expect(needsReload(visible.offsetBy(dx: 40_000, dy: 0)))
         #expect(needsReload(rect(around: okc, width: 40_000, height: 80_000)))
+    }
+
+    @Test func overviewCoversRegionAtMaxPixels() {
+        let size = RadarLoop.overviewSize(for: .conus)
+        #expect(size.width == RadarLoop.maxPixels)
+        let aspect = RadarRegion.conus.mapRect.width / RadarRegion.conus.mapRect.height
+        #expect(abs(Double(size.width) / Double(size.height) - aspect) < 0.01)
+    }
+
+    @Test func overviewSufficesOnlyWhenZoomedFarOut() throws {
+        let conus = RadarRegion.conus.mapRect
+        let viewPixels = CGSize(width: 1320, height: 2868)
+        func suffices(_ visible: MKMapRect) throws -> Bool {
+            let rect = try #require(RadarLoop.requestRect(visible: visible, region: .conus))
+            let size = RadarLoop.pixelSize(for: rect, visible: visible, viewPixels: viewPixels)
+            return RadarLoop.overviewSuffices(rect: rect, size: size, region: .conus)
+        }
+        let center = MKMapPoint(x: conus.midX, y: conus.midY)
+        #expect(try suffices(rect(around: center, width: conus.width, height: conus.width * 2.17)))
+        #expect(try !suffices(rect(around: center, width: conus.width / 4, height: conus.width / 4 * 2.17)))
+        #expect(try !suffices(rect(around: okc, width: 100_000, height: 217_000)))
     }
 
     // MARK: Settings

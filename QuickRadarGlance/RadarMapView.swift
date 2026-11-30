@@ -9,14 +9,18 @@ struct CenterRequest: Equatable {
     let coordinate: CLLocationCoordinate2D
     let widthMiles: Double
     var animated = true
+    /// Centers on the live location instead of `coordinate` when the map shows it. Off for
+    /// restoring where the map was left.
+    var followsUser = true
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
 /// A pannable, zoomable map with the current radar frame, and optionally highways, drawn over it.
 struct RadarMapView: UIViewRepresentable {
-    let frameSet: RadarFrameSet?
-    let frameIndex: Int
+    /// Bottom to top; each draws its frame for `time`, if loaded, over the ones below.
+    let layers: [RadarLayer]
+    let time: RadarTime?
     let settings: MapSettings
     /// Shows the live location dot. Off with `-testLocation`, which uses `pin` instead.
     let showsUserLocation: Bool
@@ -45,6 +49,10 @@ struct RadarMapView: UIViewRepresentable {
             map.setVisibleMapRect(RadarRegion.conus.mapRect, animated: false)
         }
         context.coordinator.onSettle = onSettle
+        // Covers the app's appearance setting too, which overrides the map's style.
+        map.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak coordinator = context.coordinator] (map: MKMapView, _) in
+            coordinator?.updateWashColor(on: map)
+        }
         return map
     }
 
@@ -64,7 +72,7 @@ struct RadarMapView: UIViewRepresentable {
             coordinator.appliedCenter = center
             coordinator.move(map, to: center, useUserLocation: showsUserLocation)
         }
-        coordinator.show(frameSet, index: frameIndex, on: map)
+        coordinator.show(layers, time: time, on: map)
     }
 
     @MainActor
@@ -74,6 +82,8 @@ struct RadarMapView: UIViewRepresentable {
         var appliedBottomInset: CGFloat?
         private var appliedSettings: MapSettings?
         private var overlay: RadarOverlay?
+        /// The Minimal style's gray wash; nil in other styles.
+        private var wash: WashOverlay?
         /// Loaded from the bundle the first time highways are shown.
         private var highwayOverlays: [HighwayOverlay] = []
         private var highwayLoad: Task<Void, Never>?
@@ -83,7 +93,7 @@ struct RadarMapView: UIViewRepresentable {
         private var settleTask: Task<Void, Never>?
 
         func move(_ map: MKMapView, to request: CenterRequest, useUserLocation: Bool) {
-            let live = useUserLocation ? map.userLocation.location?.coordinate : nil
+            let live = useUserLocation && request.followsUser ? map.userLocation.location?.coordinate : nil
             let meters = request.widthMiles * MercatorBox.metersPerMile
             let region = MKCoordinateRegion(center: live ?? request.coordinate,
                                             latitudinalMeters: meters, longitudinalMeters: meters)
@@ -112,6 +122,9 @@ struct RadarMapView: UIViewRepresentable {
             }
             if old?.style != settings.style {
                 map.preferredConfiguration = Self.configuration(for: settings.style)
+                showWash(settings.style == .minimal, on: map)
+            } else if old?.minimalMapStrength != settings.minimalMapStrength {
+                updateWashColor(on: map)
             }
             if old?.showsHighways != settings.showsHighways {
                 showHighways(settings.showsHighways, on: map)
@@ -128,9 +141,9 @@ struct RadarMapView: UIViewRepresentable {
 
         private static func configuration(for style: MapSettings.Style) -> MKMapConfiguration {
             switch style {
-            case .muted, .standard:
+            case .muted, .standard, .minimal:
                 let configuration = MKStandardMapConfiguration(elevationStyle: .flat,
-                                                               emphasisStyle: style == .muted ? .muted : .default)
+                                                               emphasisStyle: style == .standard ? .default : .muted)
                 configuration.pointOfInterestFilter = .excludingAll
                 return configuration
             case .satellite:
@@ -138,6 +151,29 @@ struct RadarMapView: UIViewRepresentable {
                 configuration.pointOfInterestFilter = .excludingAll
                 return configuration
             }
+        }
+
+        /// A flat gray over the map, under its labels (MapKit draws `.aboveRoads` overlays below
+        /// labels), so roads, terrain and coastlines fade and place names stay crisp.
+        private func showWash(_ show: Bool, on map: MKMapView) {
+            guard show else {
+                if let wash { map.removeOverlay(wash) }
+                wash = nil
+                return
+            }
+            guard wash == nil else { return }
+            let wash = WashOverlay()
+            // Index 0: below the radar and highways.
+            map.insertOverlay(wash, at: 0, level: .aboveRoads)
+            self.wash = wash
+            updateWashColor(on: map)
+        }
+
+        func updateWashColor(on map: MKMapView) {
+            guard let wash else { return }
+            wash.color = WashOverlay.color(dark: map.traitCollection.userInterfaceStyle == .dark,
+                                           mapStrength: appliedSettings?.minimalMapStrength ?? MapSettings().minimalMapStrength)
+            map.renderer(for: wash)?.setNeedsDisplay()
         }
 
         private func showHighways(_ show: Bool, on map: MKMapView) {
@@ -189,23 +225,27 @@ struct RadarMapView: UIViewRepresentable {
             pinAnnotation?.coordinate = coordinate
         }
 
-        func show(_ frameSet: RadarFrameSet?, index: Int, on map: MKMapView) {
-            guard let frameSet, frameSet.frames.indices.contains(index) else { return }
-            if overlay?.frameSetID != frameSet.id {
-                // A new set replaces the old one only once it's fully loaded, so the radar
-                // never blanks while the user pans.
-                let newOverlay = RadarOverlay(frameSet: frameSet, index: index)
-                newOverlay.smooth = appliedSettings?.smoothRadar ?? false
+        func show(_ layers: [RadarLayer], time: RadarTime?, on map: MKMapView) {
+            guard let time else { return }
+            let images = layers.compactMap { layer in
+                layer.frames[time.date].map { RadarOverlay.Image(rect: layer.rect, image: $0.image) }
+            }
+            guard !images.isEmpty else { return }
+            guard let overlay else {
+                // One overlay for the whole coverage area, kept for the app's lifetime; new frames
+                // replace its images, so the radar never blanks while the user pans.
+                let overlay = RadarOverlay(boundingMapRect: RadarRegion.conus.mapRect, images: images)
+                overlay.smooth = appliedSettings?.smoothRadar ?? false
                 // Keep highway lines above the rain.
                 if let highway = highwayOverlays.first, map.overlays.contains(where: { $0 === highway }) {
-                    map.insertOverlay(newOverlay, below: highway)
+                    map.insertOverlay(overlay, below: highway)
                 } else {
-                    map.addOverlay(newOverlay, level: .aboveRoads)
+                    map.addOverlay(overlay, level: .aboveRoads)
                 }
-                if let overlay { map.removeOverlay(overlay) }
-                overlay = newOverlay
-            } else if let overlay, overlay.index != index {
-                overlay.index = index
+                self.overlay = overlay
+                return
+            }
+            if overlay.replaceImages(images) {
                 map.renderer(for: overlay)?.setNeedsDisplay()
             }
         }
@@ -213,6 +253,9 @@ struct RadarMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let highway = overlay as? HighwayOverlay {
                 return highway.makeRenderer(detail: highwayDetail)
+            }
+            if let wash = overlay as? WashOverlay {
+                return WashRenderer(overlay: wash)
             }
             guard let overlay = overlay as? RadarOverlay else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = RadarOverlayRenderer(overlay: overlay)
@@ -242,28 +285,38 @@ struct RadarMapView: UIViewRepresentable {
     }
 }
 
-/// The radar frames of one `RadarFrameSet`, drawn one at a time over their shared rect.
+/// The radar over the whole coverage area: one image per loaded area for the frame on screen,
+/// bottom to top.
 final class RadarOverlay: NSObject, MKOverlay, @unchecked Sendable {
-    let frameSetID: UUID
+    struct Image {
+        let rect: MKMapRect
+        let image: CGImage
+    }
+
     let boundingMapRect: MKMapRect
     let coordinate: CLLocationCoordinate2D
-    private let images: [CGImage]
     private let lock = NSLock()
-    private var _index: Int
+    private var _images: [Image]
     private var _smooth = false
 
-    init(frameSet: RadarFrameSet, index: Int) {
-        frameSetID = frameSet.id
-        boundingMapRect = frameSet.rect
-        coordinate = MKMapPoint(x: frameSet.rect.midX, y: frameSet.rect.midY).coordinate
-        images = frameSet.frames.map(\.image)
-        _index = index
+    init(boundingMapRect: MKMapRect, images: [Image]) {
+        self.boundingMapRect = boundingMapRect
+        coordinate = MKMapPoint(x: boundingMapRect.midX, y: boundingMapRect.midY).coordinate
+        _images = images
     }
 
     /// Set on the main thread; read by the renderer on MapKit's drawing threads.
-    var index: Int {
-        get { lock.withLock { _index } }
-        set { lock.withLock { _index = newValue } }
+    var images: [Image] { lock.withLock { _images } }
+
+    /// Returns whether anything changed.
+    func replaceImages(_ images: [Image]) -> Bool {
+        lock.withLock {
+            let same = images.count == _images.count && zip(images, _images).allSatisfy {
+                $0.image === $1.image && MKMapRectEqualToRect($0.rect, $1.rect)
+            }
+            if !same { _images = images }
+            return !same
+        }
     }
 
     /// Smooth the radar cells instead of drawing them as blocks.
@@ -271,25 +324,58 @@ final class RadarOverlay: NSObject, MKOverlay, @unchecked Sendable {
         get { lock.withLock { _smooth } }
         set { lock.withLock { _smooth = newValue } }
     }
-
-    var currentImage: CGImage? {
-        let index = index
-        return images.indices.contains(index) ? images[index] : nil
-    }
 }
 
 final class RadarOverlayRenderer: MKOverlayRenderer {
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
-        guard let overlay = overlay as? RadarOverlay, let image = overlay.currentImage else { return }
-        let rect = rect(for: overlay.boundingMapRect)
-        context.saveGState()
+        guard let overlay = overlay as? RadarOverlay else { return }
+        let images = overlay.images.filter { $0.rect.intersects(mapRect) }
+        guard !images.isEmpty else { return }
+        // Composited as one layer, so the renderer's alpha applies once.
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
         // By default no smoothing, like the widget: radar cells stay crisp.
         context.interpolationQuality = overlay.smooth ? .high : .none
-        // CGContext draws images bottom-up; the renderer's coordinates run top-down.
-        context.translateBy(x: rect.minX, y: rect.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
-        context.restoreGState()
+        // Each image replaces what's under it (coarser radar of the same time), rain and clear
+        // alike, so overlapping areas don't draw the rain twice.
+        context.setBlendMode(.copy)
+        for item in images {
+            let rect = rect(for: item.rect)
+            context.saveGState()
+            // CGContext draws images bottom-up; the renderer's coordinates run top-down.
+            context.translateBy(x: rect.minX, y: rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(item.image, in: CGRect(origin: .zero, size: rect.size))
+            context.restoreGState()
+        }
+        context.endTransparencyLayer()
+    }
+}
+
+/// The Minimal style's flat gray, over the whole world.
+final class WashOverlay: NSObject, MKOverlay, @unchecked Sendable {
+    let boundingMapRect = MKMapRect.world
+    let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+    private let lock = NSLock()
+    private var _color = WashOverlay.color(dark: true, mapStrength: MapSettings().minimalMapStrength)
+
+    /// The same gray the widget's Minimal base map is washed with.
+    static func color(dark: Bool, mapStrength: Double) -> CGColor {
+        let wash = MapSettings.Style.minimalWash(dark: dark, mapStrength: mapStrength)
+        return CGColor(srgbRed: wash.red, green: wash.green, blue: wash.blue, alpha: wash.alpha)
+    }
+
+    /// Set on the main thread; read by the renderer on MapKit's drawing threads.
+    var color: CGColor {
+        get { lock.withLock { _color } }
+        set { lock.withLock { _color = newValue } }
+    }
+}
+
+final class WashRenderer: MKOverlayRenderer {
+    override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
+        guard let overlay = overlay as? WashOverlay else { return }
+        context.setFillColor(overlay.color)
+        context.fill(rect(for: mapRect))
     }
 }
 

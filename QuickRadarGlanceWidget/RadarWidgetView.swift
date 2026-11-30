@@ -83,8 +83,8 @@ struct RadarWidgetView: View {
                     TimeLabel(time: time, now: entry.date)
                 }
                 Spacer()
-                if let zoom = entry.metadata?.zoom {
-                    ScaleBar(zoom: zoom, tileSide: tileSide)
+                if let metadata = entry.metadata {
+                    ScaleBar(widthMiles: metadata.widthMiles, tileSide: tileSide)
                         .padding(.bottom, 2)
                 }
             }

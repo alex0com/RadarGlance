@@ -8,7 +8,6 @@ import UIKit
 /// Memory: everything goes into a single scale-1 bitmap that is encoded to PNG
 /// immediately; no intermediate UIImages outlive the draw call.
 public enum RadarCompositor {
-    public static let radarOpacity: CGFloat = 0.75
     public static let backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1)
 
     public struct Input: Sendable {
@@ -21,9 +20,14 @@ public enum RadarCompositor {
         public var user: LocationFix?
         public var userIsStale: Bool
         public var size: Int
+        /// Radar colors, opacity and smoothing.
+        public var style: WidgetStyle
+        /// Whose colors `radarPNG` has.
+        public var radarSource: RadarSource
 
         public init(baseMapPNG: Data?, radarPNG: Data, radarBox: MercatorBox, box: MercatorBox, user: LocationFix?,
-                    userIsStale: Bool, size: Int = TileResolution.standard.pixels) {
+                    userIsStale: Bool, size: Int = TileResolution.standard.pixels,
+                    style: WidgetStyle = MapSettings().widgetStyle, radarSource: RadarSource = .opengeo) {
             self.baseMapPNG = baseMapPNG
             self.radarPNG = radarPNG
             self.radarBox = radarBox
@@ -31,6 +35,8 @@ public enum RadarCompositor {
             self.user = user
             self.userIsStale = userIsStale
             self.size = size
+            self.style = style
+            self.radarSource = radarSource
         }
     }
 
@@ -52,13 +58,16 @@ public enum RadarCompositor {
                 }
             }
             autoreleasepool {
-                if let radar = UIImage(data: input.radarPNG)?.cgImage {
-                    let target = radarRect(radarBox: input.radarBox, tileBox: input.box, size: side)
+                if let image = UIImage(data: input.radarPNG)?.cgImage,
+                   let (part, target) = visiblePart(of: image, at: radarRect(radarBox: input.radarBox,
+                                                                              tileBox: input.box, size: side), in: rect) {
+                    let radar = RadarPalette.recolor(part, source: input.radarSource, scheme: input.style.colorScheme,
+                                                     hidesLightReturns: input.style.hidesLightReturns)
                     let cg = context.cgContext
                     cg.saveGState()
-                    // Enlarging: keep NOAA's 1 km cells crisp. Shrinking: smooth.
-                    cg.interpolationQuality = target.width > CGFloat(radar.width) ? .none : .high
-                    cg.setAlpha(radarOpacity)
+                    // Enlarging: keep NOAA's 1 km cells crisp unless the map smooths them. Shrinking: smooth.
+                    cg.interpolationQuality = !input.style.smoothRadar && target.width > CGFloat(radar.width) ? .none : .high
+                    cg.setAlpha(input.style.radarOpacity)
                     // UIKit's context is flipped; draw the CGImage upright.
                     cg.translateBy(x: 0, y: side)
                     cg.scaleBy(x: 1, y: -1)
@@ -78,6 +87,21 @@ public enum RadarCompositor {
                 }
             }
         }
+    }
+
+    /// The pixels of `image` (drawn at `full`) that fall on `tile`, and where they go. Only those
+    /// are recolored, which keeps the widget's memory down: the 40 mi tile uses a fifth of the
+    /// 200 mi download across.
+    static func visiblePart(of image: CGImage, at full: CGRect, in tile: CGRect) -> (CGImage, CGRect)? {
+        let visible = full.intersection(tile)
+        guard !visible.isNull, !visible.isEmpty else { return nil }
+        let scaleX = CGFloat(image.width) / full.width, scaleY = CGFloat(image.height) / full.height
+        let pixels = CGRect(x: (visible.minX - full.minX) * scaleX, y: (visible.minY - full.minY) * scaleY,
+                            width: visible.width * scaleX, height: visible.height * scaleY)
+            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let part = image.cropping(to: pixels) else { return nil }
+        return (part, CGRect(x: full.minX + pixels.minX / scaleX, y: full.minY + pixels.minY / scaleY,
+                             width: pixels.width / scaleX, height: pixels.height / scaleY))
     }
 
     /// Where the radar image goes in a `size`×`size` composite of `tileBox` (origin top-left).

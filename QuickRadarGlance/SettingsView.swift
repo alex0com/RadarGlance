@@ -20,13 +20,23 @@ struct SettingsView: View {
                                    options: MapSettings.Appearance.allCases, label: \.label)
                     SettingsPicker(title: "Style", systemImage: "map", selection: $mapSettings.settings.style,
                                    options: MapSettings.Style.allCases, label: \.label)
+                    if mapSettings.settings.style == .minimal {
+                        HStack {
+                            Label("Map strength", systemImage: "circle.lefthalf.striped.horizontal")
+                                .frame(width: 140, alignment: .leading)
+                            Slider(value: $mapSettings.settings.minimalMapStrength, in: MapSettings.minimalMapStrengthRange)
+                            Text(mapSettings.settings.minimalMapStrength, format: .percent.precision(.fractionLength(0)))
+                                .monospacedDigit()
+                                .frame(width: 48, alignment: .trailing)
+                        }
+                    }
                     Toggle(isOn: $mapSettings.settings.showsHighways) {
                         Label("Highway lines", systemImage: "road.lanes")
                     }
                 } header: {
                     Text("Map")
                 } footer: {
-                    Text("Highway lines draw interstates and freeways above the radar so they stay visible in heavy rain. Standard and Satellite show more roads than Muted.")
+                    Text("Highway lines draw interstates and freeways above the radar so they stay visible in heavy rain. Standard and Satellite show more roads than Muted; Minimal fades the map to flat gray under the place names, like Apple Weather, and turns highway lines off; Map strength sets how much of the map shows through, from only place names (0%) to the whole map (100%).")
                 }
 
                 Section {
@@ -58,10 +68,13 @@ struct SettingsView: View {
                     Toggle(isOn: $mapSettings.settings.hidesLightReturns) {
                         Label("Hide light returns", systemImage: "drop")
                     }
+                    Toggle(isOn: $mapSettings.settings.showsLegend) {
+                        Label("Legend", systemImage: "list.bullet.rectangle")
+                    }
                 } header: {
                     Text("Radar colors")
                 } footer: {
-                    Text("NOAA shows the source's own colors. Hide light returns removes faint echoes below \(Int(RadarPalette.lightReturnThreshold)) dBZ, such as drizzle and ground clutter, so real rain stands out.")
+                    Text("NOAA shows the source's own colors; Weather blends like Apple Weather's. Legend shows what the colors mean on the map. Hide light returns removes faint echoes below \(Int(RadarPalette.lightReturnThreshold)) dBZ, such as drizzle and ground clutter, so real rain stands out.")
                 }
 
                 Section("Radar display") {
@@ -94,9 +107,19 @@ struct SettingsView: View {
                         Label("Temperature & humidity", systemImage: "thermometer.medium")
                     }
                     SettingsPicker(title: "iPhone", systemImage: "iphone", selection: $model.phoneZoom,
-                                   options: ZoomLevel.allCases, label: \.label)
+                                   options: WidgetArea.allCases, label: \.label)
                     SettingsPicker(title: "CarPlay", systemImage: "car", selection: $model.carZoom,
-                                   options: ZoomLevel.allCases, label: \.label)
+                                   options: WidgetArea.allCases, label: \.label)
+                    Button {
+                        Task { await model.pinCurrentView() }
+                    } label: {
+                        LabeledContent {
+                            Text(model.pinnedViewport.map { "\(Int($0.widthMiles.rounded())) mi wide" } ?? "None")
+                        } label: {
+                            Label("Pin current map view", systemImage: "pin")
+                        }
+                    }
+                    .disabled(model.mapViewport == nil)
                     Button {
                         Task { await model.refresh(force: true) }
                     } label: {
@@ -106,7 +129,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Widget")
                 } footer: {
-                    Text("Temperature & humidity come from the nearest National Weather Service station (or its hourly forecast when the station has no reading), updated at most every 10 minutes, in your region's units. The widget keeps NOAA's colors. CarPlay zoom applies to small widgets, the only size CarPlay shows. To use a different zoom for a Home Screen widget, touch and hold it and choose Edit Widget.")
+                    Text("Temperature & humidity come from the nearest National Weather Service station (or its hourly forecast when the station has no reading), updated at most every 10 minutes, in your region's units. The widget uses the map's style, colors and opacity. CarPlay zoom applies to small widgets, the only size CarPlay shows. Pinned view shows the area pinned here, and stays put until you pin again; with the iPhone zoom on Pinned view, the map also reopens where you left it. To use a different zoom for a Home Screen widget, touch and hold it and choose Edit Widget.")
                 }
 
                 Section {
@@ -137,9 +160,9 @@ struct SettingsView: View {
                     .interpolation(.medium)
                     .aspectRatio(contentMode: .fit)
                     .overlay(alignment: .bottomTrailing) {
-                        if let zoom = model.snapshot?.metadata?.zoom {
+                        if let metadata = model.snapshot?.metadata {
                             GeometryReader { geometry in
-                                ScaleBar(zoom: zoom, tileSide: geometry.size.width)
+                                ScaleBar(widthMiles: metadata.widthMiles, tileSide: geometry.size.width)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                                     .padding(10)
                             }
@@ -240,7 +263,7 @@ private struct DebugPanel: View {
                     row("Last run", "\(debug.process) · \(time(debug.attemptTime)) · forced \(debug.forced)")
                     row("Source", debug.source.flatMap(RadarSource.init(rawValue:))?.label ?? "–")
                     row("Outcome", debug.outcome)
-                    row("Zoom", debug.zoom.map { "\($0) mi" } ?? "–")
+                    row("Zoom", debug.zoom.map { WidgetArea(rawValue: $0)?.label ?? "\($0)" } ?? "–")
                     row("Radar", debug.radarReused == true ? "cut from last download" : "downloaded")
                     row("WMS BBOX (\(Int(RadarFootprint.miles)) mi)", debug.bbox ?? "–")
                     row("Tile BBOX", debug.tileBBox ?? "–")
@@ -261,11 +284,16 @@ private struct DebugPanel: View {
                     row("Position", String(format: "%.4f, %.4f%@", metadata.latitude, metadata.longitude,
                                            metadata.locationStale ? " (stale)" : ""))
                 }
-                if let frames = loop.frameSet?.frames, let first = frames.first, let last = frames.last {
-                    row("Animation", "\(frames.count) frames · \(last.image.width)×\(last.image.height) px · "
-                        + "\(time(first.time.date))–\(time(last.time.date))")
+                if let first = loop.times.first, let last = loop.times.last {
+                    row("Animation", "\(loop.loadedTimes.count)/\(loop.times.count) frames · "
+                        + "\(time(first.date))–\(time(last.date))")
                 } else {
                     row("Animation", loop.isLoading ? "loading" : "–")
+                }
+                // Bottom to top: the overview, then each area kept.
+                ForEach(loop.drawnLayers) { layer in
+                    row(layer.isOverview ? "Overview" : "Area",
+                        "\(layer.frames.count) frames · \(layer.size.width)×\(layer.size.height) px")
                 }
                 row("Map source", loop.activeSource?.label ?? "–")
                 if let weather = model.widgetWeather {

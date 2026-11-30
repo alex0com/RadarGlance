@@ -72,7 +72,7 @@ struct WatchRadarView: View {
                            systemImage: loop.isPlaying ? "pause.fill" : "play.fill") {
                         loop.togglePlaying()
                     }
-                    .disabled((loop.frameSet?.frames.count ?? 0) < 2)
+                    .disabled(loop.loadedTimes.count < 2)
                     Spacer()
                     // On a dark backing, so it reads over the map's labels and the rain.
                     status
@@ -127,16 +127,21 @@ struct WatchRadarView: View {
 
     @ViewBuilder
     private func radarImage(_ transform: MapTransform) -> some View {
-        if let image = loop.currentFrame?.image, let rect = loop.frameSet?.rect {
-            let radarFrame = transform.rect(rect)
-            // No smoothing, like the phone's default: radar cells stay crisp.
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .interpolation(.none)
-                .frame(width: radarFrame.width, height: radarFrame.height)
-                .offset(x: radarFrame.minX, y: radarFrame.minY)
-                .opacity(radarOpacity)
-                .allowsHitTesting(false)
+        if let time = loop.currentTime {
+            let images = loop.drawnLayers.compactMap { layer in
+                layer.frames[time.date].map { (rect: transform.rect(layer.rect), image: $0.image) }
+            }
+            Canvas { context, _ in
+                // Each image replaces what's under it (coarser radar of the same time), rain and
+                // clear alike, so overlapping areas don't draw the rain twice.
+                context.blendMode = .copy
+                for item in images {
+                    // No smoothing, like the phone's default: radar cells stay crisp.
+                    context.draw(Image(decorative: item.image, scale: 1).interpolation(.none), in: item.rect)
+                }
+            }
+            .opacity(radarOpacity)
+            .allowsHitTesting(false)
         }
     }
 
@@ -148,8 +153,8 @@ struct WatchRadarView: View {
             ProgressView()
         } else if let failure = loop.failure {
             Text(failure.message).font(.footnote).foregroundStyle(.orange)
-        } else if let frames = loop.frameSet?.frames, let frame = loop.currentFrame {
-            FrameTime(time: frame.time.date, isNewest: loop.currentIndex == frames.count - 1)
+        } else if let time = loop.currentTime, let index = loop.currentIndex {
+            FrameTime(time: time.date, isNewest: index == loop.loadedTimes.count - 1)
         } else if loop.isLoading {
             ProgressView()
         }

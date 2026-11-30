@@ -14,6 +14,9 @@ public enum RadarColorScheme: String, Codable, Sendable, CaseIterable, Identifia
     case highContrast
     /// A viridis ramp (blue → green → yellow) that stays distinct with red-green color blindness.
     case colorBlind
+    /// A smooth ramp like Apple Weather's: light blue fading out at the faint end, through
+    /// indigo and purple to gold, yellow and near-white.
+    case weather
 
     public var id: Self { self }
     public var label: String {
@@ -22,6 +25,7 @@ public enum RadarColorScheme: String, Codable, Sendable, CaseIterable, Identifia
         case .classicNWS: "Classic NWS"
         case .highContrast: "High contrast"
         case .colorBlind: "Color-blind friendly"
+        case .weather: "Weather"
         }
     }
 }
@@ -79,6 +83,8 @@ public enum RadarPalette {
             // (10–30 dBZ) spans blue to green and storms reach yellow.
             let t = 0.15 + 0.85 * min(max(dbz / 55, 0), 1)
             return interpolate(viridis, at: t)
+        case .weather:
+            return interpolate(weatherStops, atDBZ: dbz)
         }
     }
 
@@ -201,8 +207,28 @@ public enum RadarPalette {
         RadarColor(253, 231, 37),
     ]
 
+    /// Sampled from Apple Weather's precipitation legend: light 15–25 dBZ, moderate 30–38,
+    /// heavy 40–48, extreme 50+. Faint echoes fade out rather than ending at a hard edge.
+    private static let weatherStops: [(Double, RadarColor)] = [
+        (5, RadarColor(120, 193, 244, 50)), (15, RadarColor(120, 193, 244, 150)),
+        (20, RadarColor(87, 152, 226, 220)), (25, RadarColor(62, 116, 209)), (30, RadarColor(61, 98, 199)),
+        (34, RadarColor(99, 88, 195)), (38, RadarColor(146, 85, 188)), (41, RadarColor(165, 114, 156)),
+        (44, RadarColor(186, 147, 124)), (47, RadarColor(208, 183, 95)), (50, RadarColor(255, 254, 76)),
+        (57, RadarColor(254, 253, 126)), (62, RadarColor(255, 255, 168)), (66, RadarColor(255, 255, 215)),
+    ]
+
     private static func step(_ dbz: Double, _ steps: [(Double, RadarColor)], below: RadarColor) -> RadarColor {
         steps.last { dbz >= $0.0 }?.1 ?? below
+    }
+
+    /// Linear between the stops around `dbz`, alpha included; the end colors beyond them.
+    private static func interpolate(_ stops: [(Double, RadarColor)], atDBZ dbz: Double) -> RadarColor {
+        guard let upper = stops.firstIndex(where: { $0.0 > dbz }) else { return stops.last!.1 }
+        guard upper > 0 else { return stops[0].1 }
+        let (low, a) = stops[upper - 1], (high, b) = stops[upper]
+        let f = (dbz - low) / (high - low)
+        func mix(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) + (Double(b) - Double(a)) * f).rounded()) }
+        return RadarColor(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
     }
 
     private static func interpolate(_ ramp: [RadarColor], at t: Double) -> RadarColor {

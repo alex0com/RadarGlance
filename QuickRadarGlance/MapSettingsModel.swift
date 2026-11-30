@@ -9,6 +9,10 @@ final class MapSettingsModel {
     var settings: MapSettings {
         didSet {
             guard settings != oldValue else { return }
+            // Minimal is meant to be bare; highway lines can be turned back on.
+            if settings.style == .minimal, oldValue.style != .minimal {
+                settings.showsHighways = false
+            }
             store.mapSettings = settings
             // The widget uses the radar source; everything else is the app's map only.
             if settings.radarSource != oldValue.radarSource {

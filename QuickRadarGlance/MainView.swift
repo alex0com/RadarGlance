@@ -18,20 +18,29 @@ struct MainView: View {
 
     var body: some View {
         RadarMapView(
-            frameSet: loop.frameSet,
-            frameIndex: loop.currentIndex,
+            layers: loop.drawnLayers,
+            time: loop.currentTime,
             settings: mapSettings.settings,
             showsUserLocation: model.testLocation == nil && model.isLocationAuthorized,
             pin: model.testLocation.map { CLLocationCoordinate2D(latitude: $0.fix.latitude, longitude: $0.fix.longitude) },
             center: centerRequest,
             bottomInset: playbackBarHeight,
-            onSettle: { loop.mapSettled(visible: $0, viewPixels: $1) }
+            onSettle: { visible, pixels in
+                loop.mapSettled(visible: visible, viewPixels: pixels)
+                model.mapSettled(visible: visible)
+            }
         )
         .ignoresSafeArea()
         .overlay(alignment: .topTrailing) { mapButtons }
         .overlay(alignment: .top) {
             if model.locationDenied {
                 locationBanner.padding(.horizontal).padding(.trailing, 56)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if mapSettings.settings.showsLegend, !model.locationDenied {
+                PrecipitationLegend(scheme: mapSettings.settings.colorScheme)
+                    .padding(.leading)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -44,7 +53,7 @@ struct MainView: View {
             SettingsView()
         }
         .onAppear {
-            centerOnUser(animated: false)
+            showStartArea(animated: false)
             #if DEBUG
             applyScreenshotArguments()
             #endif
@@ -62,10 +71,16 @@ struct MainView: View {
         .onOpenURL { url in
             guard url == Self.radarURL else { return }
             showingSettings = false
-            centerOnUser(animated: true)
+            showStartArea(animated: true)
         }
         .task {
             await model.refresh(force: false)
+        }
+        .task(id: mapSettings.settings.widgetStyle) {
+            // After a pause, since the opacity slider changes it continuously.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await model.widgetStyleChanged(mapSettings.settings.widgetStyle)
         }
         .task(id: scenePhase) {
             // While the app is open, pick up each new NOAA frame.
@@ -95,9 +110,21 @@ struct MainView: View {
     }
     #endif
 
+    /// Where the map opens: where it was left when the iPhone zoom is Pinned view, else around the user.
+    private func showStartArea(animated: Bool) {
+        guard model.phoneZoom == .pinned, let viewport = model.mapViewport else {
+            centerOnUser(animated: animated)
+            return
+        }
+        centerRequest = CenterRequest(coordinate: viewport.center, widthMiles: viewport.widthMiles,
+                                      animated: animated, followsUser: false)
+    }
+
     private func centerOnUser(animated: Bool) {
         guard let coordinate = model.lastKnownCoordinate else { return }
-        centerRequest = CenterRequest(coordinate: coordinate, widthMiles: model.phoneZoom.miles, animated: animated)
+        centerRequest = CenterRequest(coordinate: coordinate,
+                                      widthMiles: model.phoneZoom.miles ?? ZoomLevel.phoneDefault.miles,
+                                      animated: animated)
     }
 
     private var mapButtons: some View {
@@ -148,13 +175,43 @@ struct MainView: View {
     }
 }
 
+/// What the radar colors mean, as in Apple Weather: one bar from light (bottom) to extreme.
+private struct PrecipitationLegend: View {
+    let scheme: RadarColorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Precipitation").font(.subheadline.weight(.semibold))
+            HStack(spacing: 10) {
+                LinearGradient(colors: RadarPalette.swatch(for: scheme).reversed().map {
+                    Color(red: Double($0.r) / 255, green: Double($0.g) / 255, blue: Double($0.b) / 255)
+                        .opacity(Double($0.a) / 255)
+                }, startPoint: .top, endPoint: .bottom)
+                .frame(width: 5)
+                .clipShape(Capsule())
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(["Extreme", "Heavy", "Moderate", "Light"], id: \.self) { Text($0) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+        }
+        .padding(12)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Precipitation legend: light to extreme")
+    }
+}
+
 /// Play/pause, a scrubber across the frames, and the shown frame's time.
 private struct PlaybackBar: View {
     @Environment(RadarLoopModel.self) private var loop
 
     var body: some View {
         VStack(spacing: 6) {
-            if let frames = loop.frameSet?.frames, let frame = loop.currentFrame {
+            if let time = loop.currentTime, let index = loop.currentIndex {
+                let count = loop.loadedTimes.count
                 HStack(spacing: 12) {
                     Button {
                         loop.togglePlaying()
@@ -165,17 +222,17 @@ private struct PlaybackBar: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel(loop.isPlaying ? "Pause" : "Play")
-                    .disabled(frames.count < 2)
+                    .disabled(count < 2)
 
-                    if frames.count > 1 {
-                        Slider(value: scrubber(count: frames.count), in: 0...Double(frames.count - 1), step: 1)
+                    if count > 1 {
+                        Slider(value: scrubber, in: 0...Double(count - 1), step: 1)
                             .accessibilityLabel("Radar time")
-                            .accessibilityValue(frame.time.date.formatted(date: .omitted, time: .shortened))
+                            .accessibilityValue(time.date.formatted(date: .omitted, time: .shortened))
                     } else {
                         Spacer()
                     }
 
-                    FrameTime(time: frame.time.date, isNewest: loop.currentIndex == frames.count - 1)
+                    FrameTime(time: time.date, isNewest: index == count - 1)
                 }
             } else {
                 HStack {
@@ -193,10 +250,10 @@ private struct PlaybackBar: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if loop.isLoading && loop.frameSet != nil {
+            if loop.isLoading && loop.currentTime != nil {
                 ProgressView(value: loop.loadProgress)
                     .progressViewStyle(.linear)
-            } else if let failure = loop.failure, loop.frameSet != nil {
+            } else if let failure = loop.failure, loop.currentTime != nil {
                 Text(failure.message).font(.caption).foregroundStyle(.orange)
             }
         }
@@ -205,9 +262,9 @@ private struct PlaybackBar: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24))
     }
 
-    private func scrubber(count: Int) -> Binding<Double> {
+    private var scrubber: Binding<Double> {
         Binding(
-            get: { Double(loop.currentIndex) },
+            get: { Double(loop.currentIndex ?? 0) },
             set: { loop.select(index: Int($0.rounded())) }
         )
     }

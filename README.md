@@ -48,6 +48,21 @@ xcrun devicectl device simulate location clear --device <device-udid>
 The bottom bar plays and pauses the loop and scrubs through the frames; the buttons on the right
 open Settings, refresh the radar, and recenter on you. Tapping the widget opens this map.
 
+The radar for the whole of the US loads at low resolution alongside the area on screen and is
+drawn under it, so panning or zooming shows coarse radar right away until the sharper frames
+arrive. The last few areas viewed are kept, so going back to one only downloads frames published
+since. The loop's frames are lined up on the clock (e.g. :00, :06, :12 for the 1 hr loop), so
+each 2-minute refresh downloads only the new frame instead of the whole loop.
+
+For a look like Apple Weather, choose Settings → Map → Style → Minimal (the map washed flat gray
+under its place names, highway lines off) and Radar colors → Weather, and turn on Legend for a
+"Precipitation" key. Smooth radar softens the cells further.
+
+The widgets follow the map's settings: style, appearance (System draws dark), radar colors,
+hiding light returns, opacity and smoothing. Changing one redraws them from the last radar
+download. A snapshot has no layer under its labels, so the widget's Minimal washes everything
+near the map's own tones to the gray and keeps the label text.
+
 ### The watch app
 
 | Up close (Orlando) | Regional (California) | Whole coverage area |
@@ -155,7 +170,7 @@ app has the App Group entitlement. A build phase fills in the bundle's App Group
 bundles aren't preprocessed. Changes made on the watch don't show up in the Watch app.
 
 Settings → Debug shows the BBOX, WMS URL, HTTP status, radar source, radar/fetch times, base map
-reuse, alignment error, the animation's frames, the widget's last weather reading, and widget
+reuse, alignment error, the animation's frames and the radar areas kept, the widget's last weather reading, and widget
 memory readings (memory is only reported on a device).
 
 ## Deploy to an iPhone
@@ -226,7 +241,11 @@ Testers need iOS 26 or later and the TestFlight app. Builds expire after 90 days
 ## Add the widget
 
 - **Home Screen:** touch and hold the Home Screen → Edit → Add Widget → QuickRadarGlance. Small,
-  medium, and large sizes are available; touch and hold the widget → Edit Widget to pick a zoom.
+  medium, and large sizes are available; touch and hold the widget → Edit Widget to pick a zoom:
+  40, 80 or 160 miles around you, or **Pinned view**: an area you pin in the app (move the map
+  there, then Settings → Widget → Pin current map view). It stays put until you pin again and
+  needs no location. With the iPhone zoom set to Pinned view, the app reopens where you left the
+  map.
 - **StandBy:** charge the iPhone on its side while locked. Swipe to the widgets view, touch and
   hold a widget stack, tap +, and add QuickRadarGlance. The radar keeps its dark tile (the widget's
   background can't be removed).
@@ -264,6 +283,8 @@ Turn on temperature and humidity in the app: Settings → Widget → Temperature
 - [ ] Widget extension memory: after a widget refresh, open the app's Debug section and
       check the "Memory" rows from the `widget` process stay well above 8 MB free.
 - [ ] Radar animation is smooth on a device while panning and zooming the map.
+- [ ] Panning or zooming out shows the coarse US-wide radar right away, sharpening when the area
+      loads; panning back to an earlier area shows it sharp at once.
 - [ ] With Settings → Widget → Temperature & humidity on, the widget (Home Screen and CarPlay)
       shows "temp · humidity" top-left without crowding the refresh button.
 - [ ] Highway lines and radar read well in each map style and appearance, and each color scheme

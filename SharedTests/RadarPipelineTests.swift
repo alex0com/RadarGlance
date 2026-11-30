@@ -185,7 +185,7 @@ struct RadarPipelineTests {
         let first = await pipeline.refresh(force: false, zoom: .miles80, resolution: .standard)
         let requests = loader.requests.count
         clock.advance(5)
-        for zoom in [ZoomLevel.miles40, .miles160] {
+        for zoom in [WidgetArea.miles40, .miles160] {
             let snapshot = await pipeline.recompose(zoom: zoom, resolution: .standard)
             #expect(snapshot.failure == nil)
             #expect(snapshot.metadata?.zoom == zoom)
@@ -218,6 +218,97 @@ struct RadarPipelineTests {
         let snapshot = await pipeline.recompose(zoom: .miles160, resolution: .standard)
         #expect(snapshot.metadata == first.metadata)
         #expect(cache.readDebug()?.outcome == "no cached radar covers this area")
+    }
+
+    // MARK: Pinned view
+
+    let pinnedView = MapViewport(latitude: 40.71, longitude: -74.0, widthMiles: 600)
+
+    @Test func pinnedViewWithoutSavedViewIsAFailure() async {
+        let snapshot = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        #expect(snapshot.failure == .noPinnedView)
+        #expect(loader.requests.isEmpty)
+    }
+
+    /// Requested for exactly the pinned view's area, not around the user.
+    @Test func pinnedViewDownloadsItsOwnArea() async throws {
+        store.pinnedViewport = pinnedView
+        let snapshot = await pipeline.refresh(force: false, zoom: .pinned, resolution: .high)
+        #expect(snapshot.failure == nil)
+        #expect(snapshot.metadata?.zoom == .pinned)
+        #expect(snapshot.metadata?.widthMiles == 600)
+        #expect(snapshot.imageURL?.lastPathComponent == "composite-pinned-1024.png")
+        let query = try #require(loader.requests.last?.url?.query)
+        #expect(query.contains("BBOX=\(pinnedView.box.bboxString)"))
+        #expect(query.contains("WIDTH=\(RadarFootprint.pinnedPixels)"))
+    }
+
+    @Test func pinnedViewWorksWithoutLocation() async {
+        store.pinnedViewport = pinnedView
+        location.set(.denied)
+        let snapshot = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        #expect(snapshot.failure == nil)
+        #expect(snapshot.metadata?.latitude == 40.71)
+    }
+
+    @Test func pinnedViewOutsideCoverageIsAFailure() async {
+        store.pinnedViewport = MapViewport(latitude: 35.68, longitude: 139.69, widthMiles: 100)
+        let snapshot = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        #expect(snapshot.failure == .noCoverage)
+    }
+
+    /// Widgets around the user and on the pinned view don't throttle or overwrite each other.
+    @Test func pinnedViewAndZoomsKeepSeparateDownloads() async {
+        store.pinnedViewport = pinnedView
+        let around = await pipeline.refresh(force: false, zoom: .miles80, resolution: .standard)
+        let pinned = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        #expect(!around.throttled && !pinned.throttled)
+        #expect(loader.mapRequestCount == 2)
+        clock.advance(5)
+        let again = await pipeline.refresh(force: false, zoom: .miles40, resolution: .standard)
+        #expect(again.throttled)
+        #expect(again.failure == nil)
+        #expect(again.metadata?.zoom == .miles40)
+    }
+
+    @Test func movedPinnedViewRendersNewBaseMap() async {
+        store.pinnedViewport = pinnedView
+        _ = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        _ = await pipeline.recompose(zoom: .pinned, resolution: .standard)
+        #expect(renderer.calls == 1)
+        store.pinnedViewport = MapViewport(latitude: 41, longitude: -74.0, widthMiles: 600)
+        clock.advance(40)
+        _ = await pipeline.refresh(force: false, zoom: .pinned, resolution: .standard)
+        #expect(renderer.calls == 2)
+    }
+
+    // MARK: Widget style
+
+    /// The map style and appearance redraw the base map; radar colors only recompose.
+    @Test func baseMapFollowsMapStyle() async {
+        _ = await pipeline.refresh(force: false, zoom: .miles80, resolution: .standard)
+        var settings = MapSettings()
+        settings.colorScheme = .weather
+        settings.radarOpacity = 0.9
+        store.mapSettings = settings
+        _ = await pipeline.recompose(zoom: .miles80, resolution: .standard)
+        #expect(renderer.calls == 1)
+        settings.style = .minimal
+        settings.appearance = .light
+        store.mapSettings = settings
+        let snapshot = await pipeline.recompose(zoom: .miles80, resolution: .standard)
+        #expect(snapshot.failure == nil)
+        settings.minimalMapStrength = 0.75
+        store.mapSettings = settings
+        _ = await pipeline.recompose(zoom: .miles80, resolution: .standard)
+        #expect(renderer.styles == ["muted-dark", "minimal-light-40", "minimal-light-75"])
+    }
+
+    @Test func radarFrameRecordsItsSource() async {
+        loader.setMapResponse(.success((Data("<html>503</html>".utf8), 503)))
+        loader.setNowCoastMapResponse(.success((try! Fixture.data("radar-sample.png"), 200)))
+        _ = await pipeline.refresh(force: false, zoom: .miles80, resolution: .standard)
+        #expect(cache.readRadar()?.frame.source == .nowCOAST)
     }
 
     @Test func lowMemoryDowngradesHighResolution() async throws {

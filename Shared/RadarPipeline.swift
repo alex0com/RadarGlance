@@ -25,6 +25,8 @@ public struct RadarSnapshot: Sendable, Equatable {
 public enum RadarFootprint {
     public static let miles: Double = 200
     public static let pixels = 1280
+    /// The pinned view is downloaded for exactly its area, at the largest widget size.
+    public static let pinnedPixels = TileResolution.high.pixels
 }
 
 /// Location → radar frame → base map → composite → cache.
@@ -70,19 +72,19 @@ public actor RadarPipeline {
     }
 
     /// The last cached image, without touching the network or location.
-    public nonisolated func cachedSnapshot(zoom: ZoomLevel, resolution: TileResolution) -> RadarSnapshot {
+    public nonisolated func cachedSnapshot(zoom: WidgetArea, resolution: TileResolution) -> RadarSnapshot {
         snapshotFromCache(zoom: zoom, resolution: resolution, failure: nil, throttled: false)
     }
 
     /// Downloads new radar (unless the last request was under 30 s ago) and composes the
     /// requested zoom. When throttled, the zoom is cut from the last download instead.
-    public func refresh(force: Bool, zoom: ZoomLevel, resolution: TileResolution) async -> RadarSnapshot {
+    public func refresh(force: Bool, zoom: WidgetArea, resolution: TileResolution) async -> RadarSnapshot {
         await run(network: force ? .forced : .normal, zoom: zoom, resolution: resolution)
     }
 
     /// Composes `zoom` from the last radar download without contacting NOAA. Use when only
     /// the zoom changed.
-    public func recompose(zoom: ZoomLevel, resolution: TileResolution) async -> RadarSnapshot {
+    public func recompose(zoom: WidgetArea, resolution: TileResolution) async -> RadarSnapshot {
         await run(network: .none, zoom: zoom, resolution: resolution)
     }
 
@@ -90,7 +92,7 @@ public actor RadarPipeline {
         case none, normal, forced
     }
 
-    private func run(network: NetworkMode, zoom: ZoomLevel, resolution requestedResolution: TileResolution) async -> RadarSnapshot {
+    private func run(network: NetworkMode, zoom: WidgetArea, resolution requestedResolution: TileResolution) async -> RadarSnapshot {
         let start = now()
         var debug = DebugRecord(process: processName, attemptTime: start, forced: network == .forced, outcome: "")
         debug.zoom = zoom.rawValue
@@ -103,29 +105,48 @@ public actor RadarPipeline {
         // both pass the check.
         var slot: NetworkSlot?
         if network != .none {
-            slot = store.claimNetworkSlot(now: start, interval: Self.minimumInterval)
+            slot = store.claimNetworkSlot(now: start, interval: Self.minimumInterval, for: zoom)
         }
         let throttled = network != .none && slot == nil
 
-        let fix: LocationFix
-        let locationStale: Bool
+        // The pinned view doesn't need a location; without one it just has no marker.
+        let viewport = zoom == .pinned ? store.pinnedViewport : nil
+        if zoom == .pinned, viewport == nil {
+            release(slot)
+            debug.outcome = "no view pinned yet"
+            return fromCache(.noPinnedView, false)
+        }
+        var fix: LocationFix?
+        var locationStale = false
         switch await location.currentLocation() {
-        case .denied:
+        case .denied where viewport == nil:
             release(slot)
             debug.outcome = "location off"
             return fromCache(.locationOff, false)
-        case .unavailable:
+        case .unavailable where viewport == nil:
             release(slot)
             debug.outcome = "no location"
             return fromCache(.locationUnavailable, false)
+        case .denied, .unavailable:
+            break
         case let .fix(value, stale):
             fix = value
             locationStale = stale
         }
 
-        guard let region = RadarRegion.region(latitude: fix.latitude, longitude: fix.longitude) else {
+        let region: RadarRegion
+        if let viewport {
+            guard let covering = RadarRegion.all.first(where: { $0.mapRect.intersects(viewport.box.mapRect) }) else {
+                release(slot)
+                debug.outcome = "no coverage in the pinned view at \(viewport.latitude), \(viewport.longitude)"
+                return fromCache(.noCoverage, false)
+            }
+            region = covering
+        } else if let fix, let covering = RadarRegion.region(latitude: fix.latitude, longitude: fix.longitude) {
+            region = covering
+        } else {
             release(slot)
-            debug.outcome = "no coverage at \(fix.latitude), \(fix.longitude)"
+            debug.outcome = "no coverage at \(fix?.latitude ?? 0), \(fix?.longitude ?? 0)"
             return fromCache(.noCoverage, false)
         }
 
@@ -138,13 +159,22 @@ public actor RadarPipeline {
         }
         debug.resolution = resolution.pixels
 
-        // Reuse the cached base map if the user hasn't moved far; the composite then covers
-        // the base map's box so the two still line up.
-        let coordinate = CLLocationCoordinate2D(latitude: fix.latitude, longitude: fix.longitude)
-        var box = MercatorBox(center: coordinate, widthMiles: zoom.miles)
+        // Reuse the cached base map if the user hasn't moved far (or the pinned view hasn't
+        // moved); the composite then covers the base map's box so the two still line up.
+        var box: MercatorBox
+        let style = store.mapSettings.widgetStyle
+        let reusable: (MercatorBox) -> Bool
+        if let viewport {
+            box = viewport.box
+            reusable = { [box] in $0 == box }
+        } else {
+            let coordinate = CLLocationCoordinate2D(latitude: fix!.latitude, longitude: fix!.longitude)
+            box = MercatorBox(center: coordinate, widthMiles: zoom.miles!)
+            reusable = { $0.isNearCenter(MKMapPoint(coordinate), fraction: Self.baseMapReuseFraction) }
+        }
         var baseMapPNG: Data?
-        if let cached = cache.readBaseMap(zoom: zoom, resolution: resolution),
-           cached.info.box.isNearCenter(MKMapPoint(coordinate), fraction: Self.baseMapReuseFraction),
+        if let cached = cache.readBaseMap(zoom: zoom, resolution: resolution), reusable(cached.info.box),
+           cached.info.style == style.baseMapKey,
            start.timeIntervalSince(cached.info.createdAt) < Self.baseMapMaxAge {
             box = cached.info.box
             baseMapPNG = cached.png
@@ -153,10 +183,14 @@ public actor RadarPipeline {
         }
         debug.tileBBox = box.bboxString
 
-        var radar = cache.readRadar()
+        var radar = cache.readRadar(for: zoom)
         var failure: RadarFailure?
         if slot != nil {
-            switch await download(region: region, around: box.center, force: network == .forced, debug: &debug) {
+            let radarBox = viewport == nil
+                ? MercatorBox(center: box.center.coordinate, widthMiles: RadarFootprint.miles) : box
+            let pixels = viewport == nil ? RadarFootprint.pixels : RadarFootprint.pinnedPixels
+            switch await download(region: region, box: radarBox, pixels: pixels, area: zoom,
+                                  force: network == .forced, debug: &debug) {
             case let .success(fresh):
                 radar = fresh
                 store.lastSuccessfulRefresh = start
@@ -179,12 +213,13 @@ public actor RadarPipeline {
                 recordMemory("skipped base map (low memory)", into: &debug)
             } else {
                 do {
-                    let base = try await renderer.render(box: box, size: resolution.pixels)
+                    let base = try await renderer.render(box: box, size: resolution.pixels, style: style)
                     baseMapPNG = base.png
                     debug.baseMapReused = false
                     debug.alignmentErrorPixels = base.alignmentErrorPixels
                     try? cache.writeBaseMap(base.png, info: BaseMapInfo(
-                        box: box, createdAt: start, alignmentErrorPixels: base.alignmentErrorPixels),
+                        box: box, createdAt: start, alignmentErrorPixels: base.alignmentErrorPixels,
+                        style: style.baseMapKey),
                         zoom: zoom, resolution: resolution)
                     recordMemory("base map rendered", into: &debug)
                 } catch {
@@ -196,13 +231,15 @@ public actor RadarPipeline {
 
         let png = RadarCompositor.compose(.init(
             baseMapPNG: baseMapPNG, radarPNG: radar.png, radarBox: radar.frame.box, box: box,
-            user: fix, userIsStale: locationStale, size: resolution.pixels))
+            user: fix, userIsStale: locationStale, size: resolution.pixels,
+            style: style, radarSource: radar.frame.source ?? .opengeo))
         recordMemory("composited", into: &debug)
 
+        // Where the weather is read: the user, else the middle of the pinned view.
         let metadata = RadarMetadata(
             radarTime: radar.frame.radarTime, fetchTime: radar.frame.fetchTime,
-            latitude: fix.latitude, longitude: fix.longitude,
-            locationStale: locationStale, zoom: zoom, resolution: resolution)
+            latitude: fix?.latitude ?? viewport!.latitude, longitude: fix?.longitude ?? viewport!.longitude,
+            locationStale: locationStale, zoom: zoom, widthMiles: viewport?.widthMiles, resolution: resolution)
         do {
             try cache.writeComposite(png, metadata: metadata)
         } catch {
@@ -222,13 +259,14 @@ public actor RadarPipeline {
 
     /// Downloads from each source the settings allow, in order, until one works. Being offline
     /// ends the attempt; any other failure moves on to the next source (the backup).
-    private func download(region: RadarRegion, around center: MKMapPoint, force: Bool,
+    private func download(region: RadarRegion, box: MercatorBox, pixels: Int, area: WidgetArea, force: Bool,
                           debug: inout DebugRecord) async -> Result<(png: Data, frame: RadarFrame), RadarFailure> {
         var result: Result<(png: Data, frame: RadarFrame), RadarFailure> = .failure(.service)
         var failures: [String] = []
         for source in store.mapSettings.radarSource.sources {
             debug.source = source.rawValue
-            result = await download(from: source.region(for: region), around: center, force: force, debug: &debug)
+            result = await download(from: source, region: source.region(for: region), box: box, pixels: pixels,
+                                    area: area, force: force, debug: &debug)
             switch result {
             case .success:
                 if !failures.isEmpty { debug.outcome = "fell back: \(failures.joined(separator: "; "))" }
@@ -243,12 +281,11 @@ public actor RadarPipeline {
         return result
     }
 
-    /// One GetCapabilities (unless cached) + one GetMap covering `RadarFootprint` around
-    /// `center`. Saves the result as the shared radar frame.
-    private func download(from region: RadarRegion, around center: MKMapPoint, force: Bool,
-                          debug: inout DebugRecord) async -> Result<(png: Data, frame: RadarFrame), RadarFailure> {
+    /// One GetCapabilities (unless cached) + one GetMap covering `radarBox`. Saves the result
+    /// as the radar frame shared by `area`'s kind (around the user, or the pinned view).
+    private func download(from source: RadarSource, region: RadarRegion, box radarBox: MercatorBox, pixels: Int, area: WidgetArea,
+                          force: Bool, debug: inout DebugRecord) async -> Result<(png: Data, frame: RadarFrame), RadarFailure> {
         let start = now()
-        let radarBox = MercatorBox(center: center.coordinate, widthMiles: RadarFootprint.miles)
         debug.bbox = radarBox.bboxString
 
         let radarTime: RadarTime?
@@ -265,13 +302,12 @@ public actor RadarPipeline {
         debug.radarTimeRaw = radarTime?.raw
 
         do {
-            let image = try await client.fetchImage(region: region, box: radarBox, time: radarTime,
-                                                    size: RadarFootprint.pixels)
+            let image = try await client.fetchImage(region: region, box: radarBox, time: radarTime, size: pixels)
             debug.wmsURL = image.url.absoluteString
             debug.httpStatus = image.httpStatus
             recordMemory("radar downloaded", into: &debug)
-            let frame = RadarFrame(box: radarBox, radarTime: radarTime, fetchTime: start)
-            try? cache.writeRadar(image.png, frame: frame)
+            let frame = RadarFrame(box: radarBox, radarTime: radarTime, fetchTime: start, source: source)
+            try? cache.writeRadar(image.png, frame: frame, for: area)
             return .success((image.png, frame))
         } catch {
             debug.wmsURL = await client.lastRequestURL?.absoluteString
@@ -284,7 +320,7 @@ public actor RadarPipeline {
     // MARK: Helpers
 
     /// See `RadarCache.bestMetadata` for which cached composite is chosen.
-    private nonisolated func snapshotFromCache(zoom: ZoomLevel, resolution: TileResolution,
+    private nonisolated func snapshotFromCache(zoom: WidgetArea, resolution: TileResolution,
                                                failure: RadarFailure?, throttled: Bool) -> RadarSnapshot {
         let metadata = cache.bestMetadata(zoom: zoom, resolution: resolution)
         return RadarSnapshot(imageURL: metadata.map { cache.compositeURL(zoom: $0.zoom, resolution: $0.resolution) },

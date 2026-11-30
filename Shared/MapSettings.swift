@@ -22,13 +22,25 @@ public struct MapSettings: Codable, Sendable, Equatable {
         case standard
         /// Satellite imagery with roads and labels.
         case satellite
+        /// Like Apple Weather: the muted map washed flat gray under its labels, so little but
+        /// place names and the radar stand out.
+        case minimal
         public var id: Self { self }
         public var label: String {
             switch self {
             case .muted: "Muted"
             case .standard: "Standard"
             case .satellite: "Satellite"
+            case .minimal: "Minimal"
             }
+        }
+
+        /// Minimal's flat gray over the map, under its labels: Apple Weather's map gray
+        /// (#4C4E52), or a light counterpart. Opaque at `mapStrength` 0, gone at 1
+        /// (`minimalMapStrength`). Components 0–1.
+        public static func minimalWash(dark: Bool, mapStrength: Double) -> (red: Double, green: Double, blue: Double, alpha: Double) {
+            let gray: (Double, Double, Double) = dark ? (76, 78, 82) : (222, 223, 226)
+            return (gray.0 / 255, gray.1 / 255, gray.2 / 255, 1 - min(max(mapStrength, 0), 1))
         }
     }
 
@@ -53,6 +65,7 @@ public struct MapSettings: Codable, Sendable, Equatable {
     }
 
     public static let opacityRange: ClosedRange<Double> = 0.3...1.0
+    public static let minimalMapStrengthRange: ClosedRange<Double> = 0...1
 
     public var appearance: Appearance = .dark
     public var style: Style = .muted
@@ -67,8 +80,16 @@ public struct MapSettings: Codable, Sendable, Equatable {
     public var smoothRadar = false
     /// Also used by the widget: opengeo with nowCOAST as backup, or one of them only.
     public var radarSource: RadarSourcePreference = .automatic
+    /// A "Precipitation" key to the radar colors on the map.
+    public var showsLegend = false
+    /// How much of the map Minimal shows under its labels: 1 is the whole map, 0 only place
+    /// names on flat gray.
+    public var minimalMapStrength = 0.4
 
     public init() {}
+
+    /// The widget's look, which follows these settings.
+    public var widgetStyle: WidgetStyle { WidgetStyle(self) }
 
     // Missing keys fall back to defaults, so settings saved by an older version still load.
     public init(from decoder: Decoder) throws {
@@ -83,5 +104,43 @@ public struct MapSettings: Codable, Sendable, Equatable {
         animationSpeed = try container.decodeIfPresent(AnimationSpeed.self, forKey: .animationSpeed) ?? defaults.animationSpeed
         smoothRadar = try container.decodeIfPresent(Bool.self, forKey: .smoothRadar) ?? defaults.smoothRadar
         radarSource = try container.decodeIfPresent(RadarSourcePreference.self, forKey: .radarSource) ?? defaults.radarSource
+        showsLegend = try container.decodeIfPresent(Bool.self, forKey: .showsLegend) ?? defaults.showsLegend
+        minimalMapStrength = try container.decodeIfPresent(Double.self, forKey: .minimalMapStrength)
+            ?? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Double.self, forKey: .minimalStrength).map { 1 - $0 }
+            ?? defaults.minimalMapStrength
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        /// The gray's opacity, saved before it became `minimalMapStrength` (its inverse).
+        case minimalStrength
+    }
+}
+
+/// How the widget draws its image, taken from the app's map settings. Changing it redraws the
+/// widget from the last radar download.
+public struct WidgetStyle: Sendable, Equatable {
+    public var mapStyle: MapSettings.Style
+    /// System draws dark, like the widget always did: its tile and labels are dark.
+    public var dark: Bool
+    public var colorScheme: RadarColorScheme
+    public var hidesLightReturns: Bool
+    public var radarOpacity: Double
+    public var smoothRadar: Bool
+    public var minimalMapStrength: Double
+
+    public init(_ settings: MapSettings) {
+        mapStyle = settings.style
+        dark = settings.appearance != .light
+        colorScheme = settings.colorScheme
+        hidesLightReturns = settings.hidesLightReturns
+        radarOpacity = settings.radarOpacity
+        smoothRadar = settings.smoothRadar
+        minimalMapStrength = settings.minimalMapStrength
+    }
+
+    /// Saved with the cached base map; a different key means the base map is redrawn.
+    public var baseMapKey: String {
+        let key = "\(mapStyle.rawValue)-\(dark ? "dark" : "light")"
+        return mapStyle == .minimal ? key + "-\(Int((minimalMapStrength * 100).rounded()))" : key
     }
 }

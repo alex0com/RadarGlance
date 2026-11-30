@@ -45,16 +45,23 @@ public enum RadarLoop {
     public static let maxZoomChange = 1.5
 
     /// Frames for `length`, oldest first: the newest listed time, then the listed time nearest
-    /// each `step` before it. Only listed times are returned; a made-up TIME gives a blank PNG.
+    /// each multiple of `step` on the clock (:00, :06, :12… for 6 min), going back. Lined up on
+    /// the clock rather than counted back from the newest frame, so a newly published frame adds
+    /// one frame to the loop instead of shifting every frame (which would mean downloading them
+    /// all again). Only listed times are returned; a made-up TIME gives a blank PNG.
     public static func selectFrames(from times: [RadarTime], length: LoopLength) -> [RadarTime] {
         guard let newest = times.max(by: { $0.date < $1.date }) else { return [] }
-        let count = Int(length.duration / length.step)
-        var picked: [RadarTime] = []
-        for index in 0...count {
-            let target = newest.date.addingTimeInterval(-Double(index) * length.step)
+        let step = length.step
+        // The last clock step at least half a step before the newest frame, so the loop's last
+        // gap is never much shorter than the others.
+        var target = ((newest.date.timeIntervalSince1970 - step / 2) / step).rounded(.down) * step
+        var picked = [newest]
+        for _ in 0..<Int(length.duration / step) {
+            let date = Date(timeIntervalSince1970: target)
+            target -= step
             guard let nearest = times.min(by: {
-                abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target))
-            }), abs(nearest.date.timeIntervalSince(target)) <= length.step / 2,
+                abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+            }), abs(nearest.date.timeIntervalSince(date)) <= step / 2,
                 !picked.contains(nearest)
             else { continue }
             picked.append(nearest)
@@ -86,6 +93,26 @@ public enum RadarLoop {
             height *= Double(maxPixels) / longest
         }
         return (max(1, Int(width.rounded())), max(1, Int(height.rounded())))
+    }
+
+    /// Size of the overview frames, which cover the whole of `region` (about 5 km per pixel
+    /// over CONUS at `maxPixels`): longest side `longest`.
+    public static func overviewSize(for region: RadarRegion, longest: Int = maxPixels) -> (width: Int, height: Int) {
+        let rect = region.mapRect
+        let scale = Double(longest) / max(rect.width, rect.height)
+        return (max(1, Int((rect.width * scale).rounded())), max(1, Int((rect.height * scale).rounded())))
+    }
+
+    /// Frames for `rect` at `size` would be at most this much sharper than the overview for the
+    /// overview to do instead.
+    public static let overviewSharpnessRatio = 0.75
+
+    /// Whether the overview is about as sharp as frames for `rect` at `size` would be, so the
+    /// area isn't worth downloading on its own (the map is zoomed far out).
+    public static func overviewSuffices(rect: MKMapRect, size: (width: Int, height: Int), region: RadarRegion,
+                                        overviewPixels: Int = maxPixels) -> Bool {
+        let overview = region.mapRect.width / Double(overviewSize(for: region, longest: overviewPixels).width)
+        return rect.width / Double(size.width) >= overview * overviewSharpnessRatio
     }
 
     /// Whether frames loaded for `loaded` still serve the map showing `visible`: they cover
