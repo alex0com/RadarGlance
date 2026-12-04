@@ -1,0 +1,19 @@
+# One month, to measure download size, speed and a first score before the full run.
+# Everything not set here comes from config.yaml.
+base: config.yaml
+
+data_dir: /data/radarcast-pilot
+
+periods:
+  train: [2026-10-01, 2026-10-24]
+  test: [2026-10-25, 2026-10-31]
+val_every_nth_week: 4
+
+train:
+  epochs: 5
+  steps_per_epoch: 500
+  warmup_steps: 200
+  val_samples: 1000
+
+evaluate:
+  samples: 1000

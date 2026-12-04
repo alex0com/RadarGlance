@@ -1,0 +1,8 @@
+# PyTorch is installed by setup.sh from PyTorch's own index, to match the GPU driver.
+numpy>=2.0
+eccodes>=2.38        # GRIB2 decoder; includes the ecCodes library as a binary wheel
+opencv-python-headless>=4.10
+matplotlib>=3.8
+pyyaml>=6.0
+requests>=2.31
+coremltools>=8.0     # Core ML conversion (runs on Linux; the converted model runs on Apple devices)

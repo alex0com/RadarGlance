@@ -5,3 +5,8 @@ DerivedData/
 build/
 *.xcresult
 Config/Local.xcconfig
+
+# RadarCast training (ml/)
+ml/.venv/
+ml/logs/
+__pycache__/

@@ -1,0 +1,65 @@
+# RadarCast: a 0–2 hour rain forecast trained on NOAA MRMS radar.
+# Every stage reads this file. Paths are relative to this file unless absolute.
+
+# Where frames, the sample index and training runs go. Put this on the 4 TB NVMe.
+# 3.5 years of frames take about 1.2 TB.
+data_dir: /data/radarcast
+
+# MRMS product on noaa-mrms-pds. MergedBaseReflectivityQC is what NOAA opengeo's
+# conus_bref_qcd layer (the app's radar) is drawn from.
+product: MergedBaseReflectivityQC_00.50
+
+# Date ranges (inclusive). The test year is never trained on. Validation is every
+# `val_every_nth_week`-th ISO week inside the training range.
+periods:
+  train: [2023-06-01, 2025-11-30]
+  test: [2025-12-01, 2026-11-30]
+val_every_nth_week: 8
+
+frames:
+  slot_minutes: 10         # one frame every 10 min, on the clock (:00, :10, ...)
+  max_offset_seconds: 150  # use the MRMS file nearest the slot, if within this
+  inputs: 6                # last 50 min + now
+  leads: 12                # +10 ... +120 min
+  stride: 2                # 0.01° MRMS grid -> 0.02° (about 2 km)
+
+# Rain thresholds the model gives a probability for, in dBZ. Must increase.
+# 20 ≈ light rain, 30 ≈ moderate, 40 ≈ heavy.
+thresholds_dbz: [20, 30, 40]
+
+tile: 256                  # pixels (512 km at 0.02°); a multiple of 64
+
+ingest:
+  processes: 12            # days in parallel
+  download_threads: 6      # downloads per day in parallel
+
+sampling:
+  rain_floor: 0.05         # weight of a dry tile relative to a fully rainy one
+  min_coverage: 0.6        # skip tiles that are mostly outside radar coverage
+
+train:
+  batch_size: 32
+  epochs: 50
+  steps_per_epoch: 3000
+  lr: 0.001
+  weight_decay: 0.0001
+  warmup_steps: 1000
+  ema_decay: 0.999
+  widths: [32, 64, 128, 256, 384, 512]
+  num_workers: 16
+  compile: true
+  seed: 0
+  val_samples: 3000
+  # Noise added to input dBZ while training, so the model copes with radar the app
+  # reads back from opengeo's PNG colors (measured: about 2 dBZ off on average).
+  input_noise_dbz: [0.0, 2.5]
+  input_floor_dbz: [5.0, 8.0]
+
+evaluate:
+  samples: 4000
+  center_crop: 128         # score the middle of each tile, where the user is
+  batch_size: 32
+  examples: 6
+
+export:
+  weights: int8            # int8 or fp16
