@@ -65,26 +65,45 @@ def list_day(product: str, day: dt.date) -> list[tuple[dt.datetime, str]]:
     return sorted(files)
 
 
-def choose_files(files, day: dt.date, slots: int, slot_minutes: int, max_offset: float) -> list[str | None]:
-    """The key nearest each slot time, or None if none is within `max_offset` seconds."""
+def file_candidates(files, day: dt.date, slots: int, slot_minutes: int, max_offset: float) -> list[list[str]]:
+    """For each slot, the keys within `max_offset` seconds of it, nearest first."""
     start = dt.datetime.combine(day, dt.time(), dt.timezone.utc)
     times = np.array([t.timestamp() for t, _ in files]) if files else np.zeros(0)
-    out: list[str | None] = []
+    out: list[list[str]] = []
     for k in range(slots):
         target = (start + dt.timedelta(minutes=k * slot_minutes)).timestamp()
-        if len(times) == 0:
-            out.append(None)
-            continue
-        i = int(np.argmin(np.abs(times - target)))
-        out.append(files[i][1] if abs(times[i] - target) <= max_offset else None)
+        d = np.abs(times - target)
+        out.append([files[i][1] for i in np.argsort(d, kind="stable") if d[i] <= max_offset])
     return out
+
+
+def choose_files(files, day: dt.date, slots: int, slot_minutes: int, max_offset: float) -> list[str | None]:
+    """The key nearest each slot time, or None if none is within `max_offset` seconds."""
+    return [c[0] if c else None for c in file_candidates(files, day, slots, slot_minutes, max_offset)]
+
+
+class BadFile(ValueError):
+    """A file in the archive that is cut short or not GRIB2."""
+
+
+def check_grib(data: bytes) -> None:
+    """Some archived files are truncated; catch that before ecCodes does (noisily)."""
+    if len(data) < 16 or data[:4] != b"GRIB":
+        raise BadFile("not a GRIB message")
+    total = int.from_bytes(data[8:16], "big")
+    if total != len(data) or data[-4:] != b"7777":
+        raise BadFile(f"truncated GRIB in the archive ({len(data)} of {total} bytes)")
 
 
 def decode_grib(data: bytes) -> np.ndarray:
     import eccodes  # imported here so each worker process loads its own copy
 
     if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
+        try:
+            data = gzip.decompress(data)
+        except (EOFError, OSError) as e:
+            raise BadFile(f"bad gzip: {e}") from e
+    check_grib(data)
     h = eccodes.codes_new_from_message(data)
     try:
         ni, nj = eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj")
@@ -116,12 +135,14 @@ def ingest_day(cfg: Config, day: dt.date, max_slots: int | None = None, redo_inc
     shape = (slots, grid.blocks_y, grid.blocks_x, BLOCK, BLOCK)
     t0 = time.time()
     files = list_day(cfg["product"], day)
-    keys = choose_files(files, day, slots, cfg.slot_minutes, cfg["frames"]["max_offset_seconds"])
+    cands = file_candidates(files, day, slots, cfg.slot_minutes, cfg["frames"]["max_offset_seconds"])
+    keys: list[str | None] = [c[0] if c else None for c in cands]
 
     if old:  # fill in the slots that failed last time
         frames = np.load(paths["frames"], mmap_mode="r+")
         stats = np.load(paths["stats"])
         valid = np.array(old["valid"], bool)
+        keys = [old["keys"][k] if valid[k] else keys[k] for k in range(slots)]  # keep what was used
     else:
         frames = np.lib.format.open_memmap(paths["frames"], mode="w+", dtype=np.uint8, shape=shape)
         frames[:] = 255
@@ -133,16 +154,23 @@ def ingest_day(cfg: Config, day: dt.date, max_slots: int | None = None, redo_inc
     downloaded = 0
 
     def work(k: int):
-        r = session().get(f"{BUCKET}/{keys[k]}", timeout=120)
-        r.raise_for_status()
-        return k, len(r.content), grid.from_mrms(decode_grib(r.content))
+        # Nearest file first; if the archive's copy is corrupt, the next nearest in the window.
+        bad = []
+        for key in cands[k]:
+            r = session().get(f"{BUCKET}/{key}", timeout=120)
+            r.raise_for_status()
+            try:
+                return k, key, len(r.content), grid.from_mrms(decode_grib(r.content))
+            except BadFile as e:
+                bad.append(f"{key.rsplit('_', 1)[-1]}: {e}")
+        raise BadFile("; ".join(bad) or "no file")
 
     errors = []
     with cf.ThreadPoolExecutor(cfg["ingest"]["download_threads"]) as pool:
         futures = [pool.submit(work, k) for k in todo]
         for f in cf.as_completed(futures):
             try:
-                k, nbytes, frame = f.result()
+                k, key, nbytes, frame = f.result()
             except Exception as e:  # leave the slot invalid; --redo-incomplete retries it
                 errors.append(repr(e)[:200])
                 continue
@@ -150,6 +178,7 @@ def ingest_day(cfg: Config, day: dt.date, max_slots: int | None = None, redo_inc
             frames[k] = blocks
             stats[k] = block_stats(blocks, rain_code)
             valid[k] = True
+            keys[k] = key
             downloaded += nbytes
 
     frames.flush()

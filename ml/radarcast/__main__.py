@@ -109,7 +109,7 @@ def main(argv=None) -> None:
         wms_check.run(cfg, a.name, a.boxes)
     elif a.stage == "all":
         from . import evaluate, export, ingest, train
-        ingest.run(cfg)
+        ingest.run(cfg, redo_incomplete=True)  # also fills gaps left in finished days
         train.run(cfg, a.name)
         evaluate.run(cfg, a.name)
         export.run(cfg, a.name)
