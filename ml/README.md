@@ -32,7 +32,8 @@ RTX 50-series cards need NVIDIA's open kernel modules and a recent driver. Check
 nvidia-smi
 ```
 
-It should list the RTX 5090 and show `CUDA Version: 13.0` or higher (12.9 also works). If it
+It should list the RTX 5090 and show `CUDA Version` (newer drivers: `CUDA UMD Version`) 13.0 or
+higher (12.9 also works). If it
 doesn't, Debian's packaged driver is too old. Install a newer driver (with the open kernel
 modules) from NVIDIA's CUDA repository for Debian, reboot, and check again.
 

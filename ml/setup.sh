@@ -27,10 +27,18 @@ if [ -z "${TORCH_INDEX:-}" ]; then
     exit 1
   fi
   nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
-  CUDA_VER=$(nvidia-smi | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
+  # The header says "CUDA Version: 13.0" on older drivers, "CUDA UMD Version: 13.4" on newer ones.
+  CUDA_VER=$(nvidia-smi | sed -nE 's/.*CUDA[A-Za-z ]* Version: *([0-9]+\.[0-9]+).*/\1/p' | head -1)
+  if [ -z "$CUDA_VER" ]; then
+    # Fall back to the driver number: drivers from 580 on support CUDA 13.
+    DRIVER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
+    if [ "${DRIVER%%.*}" -ge 580 ] 2>/dev/null; then CUDA_VER=13.0; fi
+  fi
   echo "Driver supports CUDA ${CUDA_VER:-unknown}"
   MAJOR=${CUDA_VER%%.*}; MINOR=${CUDA_VER#*.}
-  if [ "${MAJOR:-0}" -ge 13 ]; then
+  if [ "${MAJOR:-0}" -gt 13 ] || { [ "${MAJOR:-0}" -eq 13 ] && [ "${MINOR:-0}" -ge 4 ]; }; then
+    TORCH_INDEX=https://download.pytorch.org/whl/cu134
+  elif [ "${MAJOR:-0}" -ge 13 ]; then
     TORCH_INDEX=https://download.pytorch.org/whl/cu132
   elif [ "${MAJOR:-0}" -eq 12 ] && [ "${MINOR:-0}" -ge 9 ]; then
     TORCH_INDEX=https://download.pytorch.org/whl/cu129
