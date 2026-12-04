@@ -2,7 +2,7 @@
 # Everything not set here comes from config.yaml.
 base: config.yaml
 
-data_dir: /data/radarcast-pilot
+data_dir: /data/radarcast/pilot
 
 periods:
   train: [2026-10-01, 2026-10-24]

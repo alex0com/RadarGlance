@@ -70,7 +70,7 @@ Long stages keep running if the SSH session drops when started inside `tmux`
 
 October 2026: about 8 GB downloaded, 28 GB on disk, a short training run. It shows real
 download speed, training speed (the log prints samples/s and hours left) and a first report
-in `/data/radarcast-pilot/runs/pilot/report/report.html`. A month is too little data for a
+in `/data/radarcast/pilot/runs/pilot/report/report.html`. A month is too little data for a
 good model; the pilot checks that everything works.
 
 ### 2. Full run
