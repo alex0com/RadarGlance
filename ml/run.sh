@@ -17,5 +17,7 @@ done
 log="logs/$(date +%Y%m%d-%H%M%S)-$stage.log"
 [ "$stage" = status ] && exec .venv/bin/python -m radarcast "$@"
 echo "Logging to ml/$log"
+# Keep Triton's current behaviour and skip its notice about a future default.
+export TRITON_DEFAULT_FP_FUSION="${TRITON_DEFAULT_FP_FUSION:-1}"
 PYTHONUNBUFFERED=1 .venv/bin/python -m radarcast "$@" 2>&1 | tee "$log"
 exit "${PIPESTATUS[0]}"

@@ -99,6 +99,13 @@ def spec(cfg: Config, meta: dict) -> dict:
 
 
 def run(cfg: Config, name: str) -> Path:
+    import logging
+    import warnings
+
+    # coremltools logs that it can't load its Mac-only runtime and that this PyTorch is newer
+    # than it was tested with; conversion works regardless, so keep the log readable.
+    logging.getLogger("coremltools").setLevel(logging.ERROR)
+    warnings.filterwarnings("ignore", category=FutureWarning, module="torch.jit")
     import coremltools as ct
     from coremltools.optimize.coreml import OpLinearQuantizerConfig, OptimizationConfig, linear_quantize_weights
 

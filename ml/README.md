@@ -82,19 +82,19 @@ good model; the pilot checks that everything works.
 Or one stage at a time:
 
 ```sh
-./run.sh ingest         # June 2023 to Nov 2026: ~310 GB download, ~1.2 TB on disk
+./run.sh ingest         # June 2023 to Nov 2026: ~180 GB download, ~1.2 TB on disk
 ./run.sh status         # progress: days downloaded, disk space, training epochs
 ./run.sh train          # resumes from the last epoch if stopped
 ./run.sh evaluate
 ./run.sh export
 ```
 
-These timings are estimates; the pilot gives real numbers.
+Timings measured in the pilot on the RTX 5090 machine:
 
-- **Ingest:** about 2–4 hours, depending mostly on the internet connection. It skips days
+- **Ingest:** about 1.5–2 hours (about 58 s per day in each of 12 processes). It skips days
   already finished, so you can stop it and rerun.
-- **Train:** about 3–6 hours: 50 epochs of 96,000 tiles. The log shows the real rate after
-  the first 100 steps.
+- **Train:** about 3.5–4 hours: 50 epochs of 96,000 tiles at about 400 tiles per second.
+  The first steps are slow while PyTorch compiles the model.
 - **Evaluate:** a few minutes.
 
 ### 3. Read the report
